@@ -888,6 +888,200 @@ try:
 except Exception as e:
     ok(f"flag registry unavailable ({e}) — honest", True)
 
+# ══════════════════════ OSINT WORKSPACE ═════════════════════════
+sec("OSINT (/osint page + pipeline + safety kernel)")
+ok("osint page exists at /osint",
+   os.path.isfile(os.path.join(_UI_DIR, "osint.html")))
+_osint_page = open(os.path.join(_UI_DIR, "osint.html"), encoding="utf-8").read()
+ok("osint page wires its own assets (module script, no inline logic)",
+   'src="js/osint.js"' in _osint_page and 'href="css/osint.css"' in _osint_page
+   and "<script>" not in _osint_page)
+ok("osint assets exist (js + css + d.ts)",
+   os.path.isfile(os.path.join(_UI_DIR, "js", "osint.js"))
+   and os.path.isfile(os.path.join(_UI_DIR, "css", "osint.css"))
+   and os.path.isfile(os.path.join(_UI_DIR, "types", "osint.d.ts")))
+_index_src = open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
+ok("osint dock entry is flag-wired",
+   'data-flag="page.osint"' in _index_src and 'dock-osint' in _index_src
+   and 'href="/osint"' in _index_src)
+_serve_src = open(os.path.join(_UI_DIR, "server", "serve.py"), encoding="utf-8").read()
+ok("serve.py routes /osint behind page.osint",
+   '"/osint"' in _serve_src and '_feature_on("page.osint")' in _serve_src)
+try:
+    from persistence import feature_flags as _ff2
+    _ids = {d["id"] for d in _ff2.defs()}
+    ok("flags page.osint + pipe.osint registered",
+       {"page.osint", "pipe.osint"} <= _ids)
+    ok("osint flags default ON and unprotected",
+       _ff2.is_on("page.osint") and _ff2.is_on("pipe.osint")
+       and "page.osint" not in _ff2.counts()["protected"]
+       and "pipe.osint" not in _ff2.counts()["protected"])
+except Exception as e:
+    ok("osint flags present", False, str(e)[:100])
+try:
+    from server.osint import scope as _scope
+    from server.osint import confidence as _conf
+    from server.osint import registry as _reg
+    _r = _scope.check("entity_infra", "domain", "phone number of John Smith", "")
+    ok("scope kernel refuses R-2", not _r["allowed"] and _r["rule"] == "R-2", str(_r)[:80])
+    ok("scope kernel allows legit entity target",
+       _scope.check("entity_infra", "domain", "example.com", "")["allowed"])
+    ok("confidence kernel labels sane",
+       _conf.label_for([{"source": "a"}]) == "unverified"
+       and _conf.label_for([{"source": "a"}, {"source": "b"}]) == "probable")
+    ok("registry ships 29 sources", len(_reg.load()) == 29)
+    ok("active probes ship disabled",
+       _reg.load()["port_scan"]["enabled"] is False
+       and _reg.load()["dir_enum"]["enabled"] is False)
+except Exception as e:
+    ok("osint kernels importable", False, "%s: %s" % (type(e).__name__, e))
+try:
+    from server import bridge as _bridge
+    from persistence import feature_flags as _ff3
+    _ff3.set_flag("pipe.osint", False)
+    _g = _bridge.dispatch("osint_capabilities", {})
+    ok("pipe.osint OFF gates bridge honestly",
+       _g.get("code") == "feature_off" and _g.get("disabled") is True, str(_g)[:100])
+    _ff3.set_flag("pipe.osint", True)
+    _u = _bridge.dispatch("osint_nope", {})
+    ok("unknown osint action degrades honestly",
+       _u.get("ok") is False and "Unknown OSINT action" in str(_u.get("message")))
+except Exception as e:
+    ok("bridge osint gate", False, "%s: %s" % (type(e).__name__, e))
+
+# ══════════════════════ GAME STUDIO ═══════════════════════
+sec("GAME STUDIO (/games gallery + templates + play/redirect)")
+ok("games page exists at /games",
+   os.path.isfile(os.path.join(_UI_DIR, "games.html")))
+_games_page = open(os.path.join(_UI_DIR, "games.html"), encoding="utf-8").read()
+ok("games page wires its own assets (module script, no inline logic)",
+   'src="js/games.js"' in _games_page and 'href="css/games.css"' in _games_page
+   and "<script>" not in _games_page)
+ok("games preview iframe is sandboxed",
+   'sandbox="allow-scripts"' in _games_page)
+ok("games assets exist (js + css)",
+   os.path.isfile(os.path.join(_UI_DIR, "js", "games.js"))
+   and os.path.isfile(os.path.join(_UI_DIR, "css", "games.css")))
+ok("games dock entry is flag-wired",
+   'data-flag="page.games"' in _index_src and 'dock-games' in _index_src
+   and 'href="/games"' in _index_src)
+ok("serve.py routes /games behind page.games",
+   '"/games"' in _serve_src and '_feature_on("page.games")' in _serve_src)
+ok("serve.py serves play + redirect routes",
+   '"/games/play/"' in _serve_src and '"/games/go/"' in _serve_src)
+try:
+    _ids3 = {d["id"] for d in _ff2.defs()}
+    ok("flags page.games + pipe.games registered",
+       {"page.games", "pipe.games"} <= _ids3)
+    ok("games flags default ON and unprotected",
+       _ff2.is_on("page.games") and _ff2.is_on("pipe.games")
+       and "page.games" not in _ff2.counts()["protected"]
+       and "pipe.games" not in _ff2.counts()["protected"])
+except Exception as e:
+    ok("games flags present", False, str(e)[:100])
+try:
+    from server.games import studio as _studio
+    _tpls = _studio.templates()
+    ok("studio ships 6 templates", len(_tpls) == 6, str(len(_tpls)))
+    _h = _studio.render("snake", {"title": "<b>x</b>"})
+    ok("template render escapes titles",
+       "&lt;b&gt;" in _h and "<b>x</b>" not in _h)
+    try:
+        _studio.render("nope", {})
+        ok("unknown template raises KeyError", False)
+    except KeyError:
+        ok("unknown template raises KeyError", True)
+except Exception as e:
+    ok("games studio importable", False, "%s: %s" % (type(e).__name__, e))
+try:
+    _ff3.set_flag("pipe.games", False)
+    _g2 = _bridge.dispatch("game_capabilities", {})
+    ok("pipe.games OFF gates bridge honestly",
+       _g2.get("code") == "feature_off" and _g2.get("disabled") is True, str(_g2)[:100])
+    _ff3.set_flag("pipe.games", True)
+    _c2 = _bridge.dispatch("game_capabilities", {})
+    ok("game_capabilities lists 6 templates",
+       _c2.get("ok") is True and len(_c2.get("templates", [])) == 6)
+    _u2 = _bridge.dispatch("game_nope", {})
+    ok("unknown game action degrades honestly",
+       _u2.get("ok") is False and "Unknown game action" in str(_u2.get("message")))
+except Exception as e:
+    ok("bridge games gate", False, "%s: %s" % (type(e).__name__, e))
+
+# ══════════════════════════ DEV SITEMAP ════════════════════
+sec("DEV SITEMAP (/dev popup + recent + links)")
+_dev_src = open(os.path.join(_UI_DIR, "dev.html"), encoding="utf-8").read()
+ok("dev page has sitemap button + modal",
+   'id="sitemap-btn"' in _dev_src and 'id="sitemap-modal"' in _dev_src
+   and 'id="sm-add-btn"' in _dev_src)
+ok("serve.py exposes dev endpoints",
+   '"/api/dev/sitemap"' in _serve_src and '"/api/dev/links"' in _serve_src
+   and '"/api/ollama/timeout"' in _serve_src)
+ok("serve.py feeds the recent ring",
+   "record_hit" in _serve_src)
+try:
+    from server import devtools as _dt
+    ok("sitemap lists 9 pages", len(_dt.sitemap()) == 9)
+    ok("links validation rejects js urls",
+       _dt.valid_url("javascript:alert(1)") is None
+       and _dt.valid_url("/games") == "/games")
+    ok("timeout default sane",
+       30 <= _dt.get_ollama_timeout() <= 3600)
+except Exception as e:
+    ok("devtools importable", False, "%s: %s" % (type(e).__name__, e))
+
+# ══════════════════════════ 3D MODELS ════════════════════
+sec("3D MODELS (/models + providers + viewer)")
+ok("models page exists at /models",
+   os.path.isfile(os.path.join(_UI_DIR, "models.html")))
+_models_page = open(os.path.join(_UI_DIR, "models.html"), encoding="utf-8").read()
+ok("models page wires its own assets (module script, no inline logic)",
+   'src="js/models3d.js"' in _models_page and 'href="css/models3d.css"' in _models_page
+   and "<script>" not in _models_page)
+ok("models assets exist (js + css + vendored loader)",
+   os.path.isfile(os.path.join(_UI_DIR, "js", "models3d.js"))
+   and os.path.isfile(os.path.join(_UI_DIR, "css", "models3d.css"))
+   and os.path.isfile(os.path.join(_UI_DIR, "vendor", "loaders", "GLTFLoader.js")))
+ok("models dock entry is flag-wired",
+   'data-flag="page.models3d"' in _index_src and 'dock-models' in _index_src
+   and 'href="/models"' in _index_src)
+ok("serve.py routes /models behind page.models3d",
+   '"/models"' in _serve_src and '_feature_on("page.models3d")' in _serve_src)
+ok("serve.py serves model files (guarded)",
+   '"/models/files/"' in _serve_src and "read_asset" in _serve_src)
+ok("settings has ollama timeout input",
+   'id="set-ollama-timeout"' in _index_src)
+try:
+    _ids4 = {d["id"] for d in _ff2.defs()}
+    ok("flags page.models3d + pipe.models3d registered",
+       {"page.models3d", "pipe.models3d"} <= _ids4)
+except Exception as e:
+    ok("models flags present", False, str(e)[:100])
+try:
+    from server.models3d import gltf as _gltf, studio as _m3d
+    _blob, _notes = _gltf.build_glb({"parts": [{"prim": "box"}]})
+    ok("procedural .glb builds", _blob[:4] == b"glTF" and len(_blob) > 100)
+    _caps = _m3d.capabilities()
+    ok("capabilities lists 4 providers",
+       set(_caps["providers"]) == {"sketchfab", "khronos", "meshy", "ollama"})
+    ok("ollama marked non-preferred fallback",
+       "fallback" in _caps["providers"]["ollama"]["label"])
+except Exception as e:
+    ok("models3d importable", False, "%s: %s" % (type(e).__name__, e))
+try:
+    _ff3.set_flag("pipe.models3d", False)
+    _g3 = _bridge.dispatch("model3d_capabilities", {})
+    ok("pipe.models3d OFF gates bridge honestly",
+       _g3.get("code") == "feature_off" and _g3.get("disabled") is True, str(_g3)[:100])
+    _ff3.set_flag("pipe.models3d", True)
+    _u3 = _bridge.dispatch("model3d_nope", {})
+    ok("unknown 3d action degrades honestly",
+       _u3.get("ok") is False and "Unknown 3D action" in str(_u3.get("message")))
+except Exception as e:
+    ok("bridge 3d gate", False, "%s: %s" % (type(e).__name__, e))
+
+
+
 print(f"\n\033[36mPASS {len(P)}\033[0m \033[31mFAIL {len(F)}\033[0m")
 if F:
     print("FAILED:", F)

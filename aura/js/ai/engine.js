@@ -335,6 +335,12 @@ export class AIEngine {
       return;
     }
 
+    // 3D model creation: libraries first, then AI build, then local sketch.
+    if (decision.route === ROUTE.MODEL3D) {
+      const handled = await this._runModel3D(decision.payload);
+      if (handled) return;
+    }
+
     if (decision.route === ROUTE.TOOL && this.desktop?.initialized) {
       const handled = await this._runDesktopAction(decision.payload.action, 'router');
       if (handled) return;
@@ -757,6 +763,40 @@ export class AIEngine {
    * Route a structured action through the Action Manager and report back.
    * @returns {Promise<boolean>} handled?
    */
+  /** Build a 3D model from a MODEL3D routing decision. Always announces
+   *  itself first (builds can take minutes), then reports the real result. */
+  async _runModel3D(payload = {}) {
+    const query = String(payload?.query || '').trim();
+    if (!query) return false;
+    try {
+      await this._streamLocalText(
+        `🧊 Building a 3D model of **${query}** \u2014 checking libraries first (fresh builds can take a minute)\u2026`,
+        { emotion: 'focused' });
+      const A = window.localActions;
+      if (!A?.model3dCreate) {
+        await this._streamLocalText(
+          '\u26A0 3D Models is not available in this client. Open **/models** in a full AURA session.',
+          { emotion: 'confused' });
+        return true;
+      }
+      const res = await A.model3dCreate(query);
+      if (!res || res.ok !== true) {
+        await this._streamLocalText(
+          `\u26A0 Could not build that model: ${res?.message || 'unknown error'}`,
+          { emotion: 'confused' });
+        return true;
+      }
+      const m = res.model;
+      await this._streamLocalText(
+        `\u2705 Built **${m.name}** via *${m.provider}* (${m.source}).\n\n\U0001F9CA [Open in 3D viewer](${m.viewerUrl})`,
+        { emotion: 'confident' });
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 3D build failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
   async _runDesktopAction(request, source = 'ai') {
     const result = await this.desktop.execute(request, { source });
 

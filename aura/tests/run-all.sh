@@ -71,7 +71,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
          test-command-interpreter test-device-voice test-resizers \
-         test-proactive test-wake-engine; do
+         test-proactive test-wake-engine test-intent-3d; do
   run "$t" node "tests/$t.mjs"
 done
 
@@ -97,6 +97,18 @@ run test-docgen python3 tests/test-docgen.py
 run test-features python3 tests/test-features.py
 run test-terminal-cli python3 tests/test-terminal-cli.py
 run test-controls python3 tests/test-controls.py
+run test-osint-scope python3 tests/test-osint-scope.py
+run test-osint-confidence python3 tests/test-osint-confidence.py
+run test-osint-fetch python3 tests/test-osint-fetch.py
+run test-osint-safefetch python3 tests/test-osint-safefetch.py
+run test-osint-registry python3 tests/test-osint-registry.py
+run test-osint-repo python3 tests/test-osint-repo.py
+run test-osint-e2e python3 tests/test-osint-e2e.py
+run test-games-templates python3 tests/test-games-templates.py
+run test-games-store python3 tests/test-games-store.py
+run test-devtools python3 tests/test-devtools.py
+run test-models3d-glb python3 tests/test-models3d-glb.py
+run test-models3d-studio python3 tests/test-models3d-studio.py
 run test-usage python3 tests/test-usage.py
 run test-devices python3 tests/test-devices.py
 run test-overlay-vdesk python3 tests/test-overlay-vdesk.py

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AURA OSINT · Investigation Workspace</title>
+<link rel="stylesheet" href="css/osint.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true">
+  <span class="orb o1"></span><span class="orb o2"></span>
+  <span class="orb o3"></span><span class="orb o4"></span>
+  <div class="grain"></div>
+</div>
+
+<nav class="rail glass" aria-label="Sections">
+  <a class="rail-brand" href="/" title="Back to AURA">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".5"/>
+      <circle cx="12" cy="12" r="4" fill="currentColor"/>
+    </svg>
+  </a>
+  <button class="rail-btn active" data-view="work" title="Workspace">◉<i>WORK</i></button>
+  <button class="rail-btn" data-view="sources" title="Sources &amp; kill switches">≋<i>SRC</i></button>
+  <button class="rail-btn" data-view="audit" title="Audit log">≡<i>LOG</i></button>
+  <span class="rail-spacer"></span>
+  <a class="rail-btn ghost" href="/" title="Home">⌂<i>HOME</i></a>
+</nav>
+
+<main class="stage">
+  <header class="topbar glass" role="banner">
+    <div class="brand">
+      <h1>OSINT <span>WORKSPACE</span></h1>
+      <p>Self-audit · entity recon · claim verification — sourced, always</p>
+    </div>
+    <div class="pillbar">
+      <span class="pill" id="pill-bridge"><i class="dot"></i>BRIDGE…</span>
+      <span class="pill" id="pill-av"><i class="dot"></i>AV…</span>
+      <span class="pill" id="pill-count">— runs</span>
+    </div>
+  </header>
+
+  <div class="scopebanner glass" id="scope-banner" hidden>
+    <span class="sb-class" id="banner-class">—</span>
+    <span class="sb-target" id="banner-target">—</span>
+    <span class="sb-meta" id="banner-depth">—</span>
+    <span class="sb-meta" id="banner-active">—</span>
+    <span class="sb-run" id="banner-run">—</span>
+  </div>
+
+  <!-- ════════════ WORK ════════════ -->
+  <section class="view active" data-view="work">
+    <article class="card glass" id="setup-card" hidden>
+      <h2>Bridge offline</h2>
+      <p>OSINT runs need the local action bridge. Restart AURA with:</p>
+      <code id="setup-cmd">python serve.py --allow-actions</code>
+      <p class="dim">Reads (past runs, audit) stay available — only new runs need the bridge.</p>
+    </article>
+
+    <article class="card glass" id="cmd-card">
+      <div class="card-h"><h2>New investigation</h2>
+        <div class="seg" role="group" aria-label="Depth">
+          <button id="depth-scan" class="seg-btn active">SCAN</button>
+          <button id="depth-deep" class="seg-btn">DEEP</button>
+        </div>
+      </div>
+      <div class="cmdgrid">
+        <label>Class
+          <select id="t-class">
+            <option value="self_audit">SELF-AUDIT — my own footprint</option>
+            <option value="entity_infra">ENTITY / INFRA — orgs, domains, IPs</option>
+            <option value="claim_verify">CLAIM VERIFY — images &amp; claims</option>
+          </select>
+        </label>
+        <label>Type <select id="t-type"></select></label>
+        <label class="grow">Target <input id="t-target" type="text" autocomplete="off"
+          spellcheck="false" placeholder="me@example.com"></label>
+      </div>
+      <div class="cmdgrid">
+        <label class="grow">Intent (what do you want to know?) <input id="t-intent" type="text"
+          autocomplete="off" placeholder="e.g. is this image recycled? / full passive dossier"></label>
+        <label class="filelbl" id="img-lbl" hidden>Image <input id="file-img" type="file" accept="image/jpeg,image/png,image/webp"></label>
+      </div>
+      <div class="cmdgrid" id="pw-box" hidden>
+        <label class="grow">Password to check (hashed locally — only 5 chars leave this page)
+          <input id="pw-input" type="password" autocomplete="off" placeholder="••••••••"></label>
+      </div>
+      <div class="cmdgrid">
+        <label class="grow" id="att-own-box">Ownership assertion (typed, logged)
+          <textarea id="att-own" rows="2" placeholder="I assert &lt;identity&gt; is my own. &lt;name&gt; &lt;date&gt;."></textarea></label>
+        <label class="grow" id="att-auth-box" hidden>Active-scan authorization (≥40 chars, names target)
+          <textarea id="att-auth" rows="2" placeholder="I am authorized to actively probe &lt;target&gt; because …"></textarea></label>
+      </div>
+      <div class="card-h sub"><h3>Sources (uncheck to exclude)</h3></div>
+      <div class="srcpicker" id="src-picker"><p class="dim">Loading registry…</p></div>
+      <div class="row end"><button class="gbtn primary lg" id="btn-run">RUN INVESTIGATION</button></div>
+    </article>
+
+    <article class="card glass" id="progress-card" hidden>
+      <div class="card-h"><h2>Running…</h2><button class="gbtn danger" id="btn-cancel">CANCEL</button></div>
+      <div class="pbar"><div class="pfill" id="progress-bar"></div></div>
+      <p class="dim" id="progress-line">queued</p>
+    </article>
+
+    <article class="card glass refusal" id="refusal-card" hidden>
+      <div class="card-h"><h2>Refused <span class="chip" id="ref-rule">R-0</span></h2></div>
+      <p id="ref-msg"></p>
+      <p class="alt"><b>Instead:</b> <span id="ref-alt"></span></p>
+      <div class="row" id="ref-actions"></div>
+    </article>
+
+    <article class="card glass" id="results-card" hidden>
+      <div class="rtabs" role="tablist">
+        <button class="rtab active" data-rtab="findings">FINDINGS <b id="n-find">0</b></button>
+        <button class="rtab" data-rtab="graph">GRAPH</button>
+        <button class="rtab" data-rtab="timeline">TIMELINE</button>
+        <button class="rtab" data-rtab="report">REPORT</button>
+      </div>
+      <div class="rpane active" data-rtab="findings"><div id="r-findings"></div></div>
+      <div class="rpane" data-rtab="graph">
+        <div class="graphwrap">
+          <svg id="graph-svg" role="img" aria-label="Entity relationship graph"></svg>
+          <aside class="gpanel" id="graph-panel" hidden></aside>
+        </div>
+        <p class="dim legend">Edge colour = confidence: <i class="sw ok"></i>confirmed
+          <i class="sw warn"></i>probable <i class="sw dim2"></i>unverified · click a node for evidence</p>
+      </div>
+      <div class="rpane" data-rtab="timeline"><ol class="timeline" id="r-timeline"></ol></div>
+      <div class="rpane" data-rtab="report">
+        <div class="verdict"><span id="rep-score">—</span><div><h3 id="rep-verdict">—</h3><p id="rep-factors" class="dim"></p></div></div>
+        <p id="pw-verdict" class="pwline" hidden></p>
+        <h4>Skipped / degraded</h4><ul id="rep-degraded" class="flat"></ul>
+        <p class="dim" id="rep-redact"></p>
+        <div class="row">
+          <button class="gbtn" id="btn-exp-json">JSON BUNDLE</button>
+          <button class="gbtn" id="btn-exp-pdf">PDF REPORT</button>
+          <span class="spacer"></span>
+          <button class="gbtn danger" id="btn-del-run">DELETE RUN</button>
+        </div>
+      </div>
+    </article>
+
+    <article class="card glass" id="runs-card">
+      <div class="card-h"><h2>Past runs</h2><button class="gbtn sm" id="btn-refresh-runs">REFRESH</button></div>
+      <div id="runs-list"><p class="dim">None yet.</p></div>
+    </article>
+  </section>
+
+  <!-- ════════════ SOURCES ════════════ -->
+  <section class="view" data-view="sources">
+    <article class="card glass">
+      <div class="card-h"><h2>Source registry</h2><p class="dim">Toggles are kill switches — immediate, no redeploy.</p></div>
+      <div class="srgrid" id="sources-grid"><p class="dim">Loading…</p></div>
+    </article>
+  </section>
+
+  <!-- ════════════ AUDIT ════════════ -->
+  <section class="view" data-view="audit">
+    <article class="card glass">
+      <div class="card-h"><h2>Audit log</h2>
+        <select id="audit-filter" aria-label="Filter by kind">
+          <option value="">all kinds</option><option>run</option><option>refusal</option>
+          <option>export</option><option>av</option><option>quarantine</option>
+          <option>source</option><option>retention</option>
+        </select>
+      </div>
+      <p class="dim" id="chain-line">chain: …</p>
+      <div class="tblwrap"><table class="tbl">
+        <thead><tr><th>seq</th><th>time</th><th>kind</th><th>run</th><th>summary</th></tr></thead>
+        <tbody id="audit-rows"></tbody>
+      </table></div>
+    </article>
+    <article class="card glass">
+      <div class="card-h"><h2>Retention</h2></div>
+      <div class="row">
+        <label>Keep runs for <input id="ret-days" type="number" min="1" max="3650" value="90"> days</label>
+        <button class="gbtn sm" id="btn-ret-save">SAVE</button>
+        <span class="spacer"></span>
+        <button class="gbtn sm danger" id="btn-purge">PURGE EXPIRED NOW</button>
+      </div>
+    </article>
+  </section>
+
+  <footer class="foot dim">Every finding links to evidence · refusals are logged ·
+    hostile bytes stay quarantined · <a href="/controls">Master Controls</a></footer>
+</main>
+
+<div id="toast" role="status"></div>
+<script type="module" src="js/osint.js"></script>
+</body>
+</html>

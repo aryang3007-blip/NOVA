@@ -770,6 +770,33 @@ export function registerBuiltins(registry, ctx) {
       run: async () => ui.toggleAR(),
     }],
   });
+
+  /* ── 3D models ─────────────────────────────────────────────────── */
+  registry.register({
+    id: 'model3d', name: '3D Models', description: 'Build and fetch renderable 3D models.',
+    commands: [{
+      name: '3d', aliases: ['model', 'model3d'], usage: '/3d <what to build>',
+      help: 'Build a 3D model (library → AI → local sketch)',
+      run: async (a) => {
+        const q = String(a || '').trim();
+        if (!q) return 'Say what to build: `/3d iron man mark 42`';
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        let res;
+        try {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action: 'model3d_create', params: { query: q } }) });
+          res = await r.json();
+        } catch (e) { return `⚠ 3D build request failed: ${e.message}`; }
+        if (!res || res.ok !== true) return `⚠ Could not build that model: ${res?.message || 'unknown error'}`;
+        const m = res.model;
+        return `🧊 Built **${m.name}** via *${m.provider}* (${m.source}).\n\n[Open in 3D viewer](${m.viewerUrl})`;
+      },
+    }],
+  });
 }
 
 export default registerBuiltins;

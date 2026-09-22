@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Studio — AURA</title>
+<link rel="stylesheet" href="css/games.css">
+</head>
+<body>
+<header class="studio-head">
+  <div>
+    <h1>🎮 Game Studio</h1>
+    <p class="sub">Build an arcade game in one click — preview it here, play it full-page, share the link.</p>
+  </div>
+  <a class="back" href="/">← AURA home</a>
+</header>
+
+<main>
+  <section>
+    <h2>Create a game</h2>
+    <div id="templates" class="grid"><p class="muted">Loading templates…</p></div>
+  </section>
+
+  <section>
+    <h2>My games <span id="count" class="muted"></span></h2>
+    <div id="games" class="grid"><p class="muted">Loading…</p></div>
+  </section>
+</main>
+
+<div id="preview-modal" class="modal hidden">
+  <div class="modal-box">
+    <div class="modal-head">
+      <strong id="preview-title">Preview</strong>
+      <div>
+        <a id="preview-play" class="btn small" href="#" target="_blank" rel="noopener">Play full-page ↗</a>
+        <button id="preview-close" class="btn small ghost">Close</button>
+      </div>
+    </div>
+    <iframe id="preview-frame" title="Game preview" sandbox="allow-scripts"></iframe>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="js/games.js"></script>
+</body>
+</html>

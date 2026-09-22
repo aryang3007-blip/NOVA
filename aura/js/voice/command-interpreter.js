@@ -188,6 +188,19 @@ export function interpretSpokenCommand(text) {
     if (m) return `/say ${m[1].trim()}`;
   }
 
+  // ── 3D model ("create a model of X", "build me a 3d model of Y") ───
+  {
+    if (!/^\s*(how|what|why|when|where|explain|tell me)\b/i.test(t)
+        && !/\b(?:role|fashion|glamou?r|runway)\s+model\b/i.test(t)) {
+      const m3 = /\b(?:create|make|build|generate)\b.{0,30}?\b3-?d\s+models?\b\s*(?:of\s+)?(.+)$/i.exec(t)
+        || /\b(?:create|make|build|generate)\b\s+(?:me\s+)?an?\s+model\s+of\s+(.+)$/i.exec(t);
+      if (m3) {
+        const q = m3[1].trim().replace(/\?+$/, '').trim();
+        if (q) return `/3d ${q}`;
+      }
+    }
+  }
+
   // ── open an app / URL (desktop — device words already guarded) ──────
   {
     const m = /^(?:open|launch|start)\s+(?:the\s+|an?\s+)?(.+)$/i.exec(t);

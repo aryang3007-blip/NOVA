@@ -1070,6 +1070,7 @@ class AuraApp {
     $('set-provider').addEventListener('change', async (e) => {
       config.set('provider', e.target.value);
       $('field-ollama').hidden = e.target.value !== 'ollama' && e.target.value !== 'auto';
+      $('field-ollama-timeout').hidden = e.target.value !== 'ollama' && e.target.value !== 'auto';
       await this.ai.resolve();
       this.updateModelHint();
       this.toast('info', `AI core → ${this.ai.providerLabel}`);
@@ -1082,6 +1083,21 @@ class AuraApp {
       });
     });
     bindText('set-ollama-url', 'ollamaUrl', () => this.ai.resolve());
+    $('set-ollama-timeout').addEventListener('change', async (e) => {
+      const v = parseInt(e.target.value, 10);
+      try {
+        const r = await fetch('/api/ollama/timeout', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ timeoutSec: v }) });
+        const d = await r.json();
+        if (d && d.ok) {
+          e.target.value = d.timeoutSec;
+          this.toast('info', `Ollama timeout \u2192 ${d.timeoutSec}s`);
+        } else {
+          this.toast('warn', (d && d.message) || 'Could not save timeout.');
+        }
+      } catch (err) { this.toast('warn', 'Could not save timeout.'); }
+    });
     bindText('set-model', 'model', () => this.ai.resolve());
     bindRange('set-temp', 'temperature', 'lbl-temp', v => v.toFixed(2));
     bindRange('set-tokens', 'maxTokens', 'lbl-tokens');
@@ -1297,6 +1313,10 @@ class AuraApp {
     const c = config.get();
     $('set-provider').value = c.provider;
     $('field-ollama').hidden = !(c.provider === 'ollama' || c.provider === 'auto');
+    $('field-ollama-timeout').hidden = !(c.provider === 'ollama' || c.provider === 'auto');
+    fetch('/api/ollama/timeout', { cache: 'no-store' }).then(r => r.json()).then(d => {
+      if (d && d.ok) $('set-ollama-timeout').value = d.timeoutSec;
+    }).catch(() => {});
     $('set-ollama-url').value = c.ollamaUrl;
     $('set-model').value = c.model;
     $('set-temp').value = c.temperature; $('lbl-temp').textContent = Number(c.temperature).toFixed(2);

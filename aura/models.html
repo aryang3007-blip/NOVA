@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D Models — AURA</title>
+<link rel="stylesheet" href="css/models3d.css">
+</head>
+<body>
+<header class="studio-head">
+  <div>
+    <h1>🧊 3D Models</h1>
+    <p class="sub">Describe a model — AURA checks the libraries, then AI-builds it, then sketches it locally. Fully renderable, every time.</p>
+  </div>
+  <a class="back" href="/">← AURA home</a>
+</header>
+
+<main>
+  <section>
+    <h2>Create</h2>
+    <div id="providers" class="chips"><span class="muted">Loading providers…</span></div>
+    <div class="create-row">
+      <input id="q" type="text" maxlength="200" placeholder="e.g. iron man mark 42, retro radio, low-poly fox">
+      <select id="prefer" title="Provider preference">
+        <option value="">Auto (library → AI → fallback)</option>
+        <option value="sketchfab">Sketchfab library</option>
+        <option value="khronos">Khronos samples</option>
+        <option value="meshy">Meshy text-to-3D</option>
+        <option value="ollama">Ollama sketch (fallback)</option>
+      </select>
+      <button id="go" class="btn">Build model</button>
+      <button id="find" class="btn ghost">Search library</button>
+    </div>
+    <div id="progress" class="muted"></div>
+    <div id="results" class="grid"></div>
+  </section>
+
+  <section id="viewer-sec" class="hidden">
+    <h2>Viewer <span id="v-name" class="muted"></span></h2>
+    <div class="viewer-wrap">
+      <div id="viewport"></div>
+      <div class="viewer-bar">
+        <button id="v-spin" class="btn small ghost">⟳ auto-spin: on</button>
+        <button id="v-reset" class="btn small ghost">Reset view</button>
+        <span id="v-status" class="muted"></span>
+      </div>
+    </div>
+    <div id="v-info" class="info"></div>
+  </section>
+
+  <section>
+    <h2>My models <span id="count" class="muted"></span></h2>
+    <div id="models" class="grid"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section>
+    <h2>API keys</h2>
+    <p class="muted">Stored in AURA's encrypted vault, never shown back. Sketchfab: API token from sketchfab.com/settings/password. Meshy: key from meshy.ai.</p>
+    <div class="create-row">
+      <input id="key-sketchfab" type="password" autocomplete="off" placeholder="Sketchfab API token">
+      <button class="btn small" data-key="sketchfab">Save</button>
+      <input id="key-meshy" type="password" autocomplete="off" placeholder="Meshy API key">
+      <button class="btn small" data-key="meshy">Save</button>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script type="module" src="js/models3d.js"></script>
+</body>
+</html>

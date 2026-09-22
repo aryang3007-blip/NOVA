@@ -29,6 +29,7 @@ import socketserver
 import json
 import os
 import platform
+import re
 import secrets
 import sys
 import threading
@@ -251,6 +252,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
 
+        # ── /api/db/osint/runs/<id>/export?format=json|pdf — file bytes.
+        #    Must precede the generic /api/db/ JSON handler (binary body).
+        if path.startswith("/api/db/osint/runs/") and path.endswith("/export"):
+            q = parse_qs(urlparse(self.path).query)
+            rid = path[len("/api/db/osint/runs/"):-len("/export")].strip("/")
+            fmt = (q.get("format", ["json"])[0] or "json").lower()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", rid):
+                return self._json({"ok": False, "message": "Bad run id."}, 400)
+            if fmt not in ("json", "pdf"):
+                return self._json({"ok": False, "message": "format must be json or pdf."}, 400)
+            try:
+                from server.osint import report as _osint_report
+                data = _osint_report.json_bytes(rid) if fmt == "json" \
+                    else _osint_report.pdf_bytes(rid)
+            except KeyError:
+                return self._json({"ok": False, "message": "No such run."}, 404)
+            except Exception as e:
+                return self._json({"ok": False, "message": "Export failed: %s" % e}, 500)
+            mime = "application/json" if fmt == "json" else "application/pdf"
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition",
+                             'attachment; filename="osint-%s.%s"' % (rid[:12], fmt))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
         # ── Database & Persistence API
         if path.startswith("/api/db/"):
             q = parse_qs(urlparse(self.path).query)
@@ -289,7 +319,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /screen — AURA Live, the full screen-control page.
-        if path in ("/screen", "/screen/", "/live", "/live/"):
+        if path in ("/screen", "/screen/"):
             if not _feature_on("page.live"):
                 return self._json({"ok": False, "message": "AURA Live is turned off in Master Controls.", "code": "feature_off"}, 404)
             try:
@@ -306,7 +336,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /phone — the Android companion page.
-        if path in ("/phone", "/phone/", "/companion"):
+        if path in ("/phone", "/phone/"):
             if not _feature_on("page.phone"):
                 return self._json({"ok": False, "message": "Phone companion is turned off in Master Controls.", "code": "feature_off"}, 404)
             try:
@@ -361,6 +391,108 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+            return
+
+        # ── /osint — OSINT workspace (self-audit, entity/infra, claim verify).
+        if path in ("/osint", "/osint/"):
+            if not _feature_on("page.osint"):
+                return self._json({"ok": False, "message": "OSINT workspace is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "osint.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"osint page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # \u2500\u2500 /games \u2500\u2500 Game Studio gallery (flag-gated like /osint).
+        # \u2500\u2500 /models \u2500\u2500 3D Models page (flag-gated like /games).
+        if path in ("/models", "/models/"):
+            if not _feature_on("page.models3d"):
+                return self._json({"ok": False, "message": "3D Models is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "models.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"models page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path in ("/games", "/games/"):
+            if not _feature_on("page.games"):
+                return self._json({"ok": False, "message": "Game Studio is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "games.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"games page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # \u2500\u2500 /games/play/<id> serves a created game; /games/go/<id> 302s there.
+        # Reads stay available when the pipeline is off (same rule as OSINT exports).
+        if path.startswith("/games/play/") or path.startswith("/games/go/"):
+            go = path.startswith("/games/go/")
+            prefix = "/games/go/" if go else "/games/play/"
+            game_id = path[len(prefix):].strip("/").split("?")[0]
+            try:
+                from server.games import store as _game_store
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Game Studio unavailable: {e}"}, 500)
+            html_text = _game_store.load_html(game_id)
+            if html_text is None:
+                return self._json({"ok": False, "message": "No such game."}, 404)
+            if go:
+                self.send_response(302)
+                self.send_header("Location", "/games/play/" + game_id)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            body = html_text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # \u2500\u2500 /models/files/<id>/<rel> \u2500\u2500 saved-model bytes for the viewer.
+        if path.startswith("/models/files/"):
+            rest = path[len("/models/files/"):].split("?")[0]
+            model_id, _, rel = rest.partition("/")
+            try:
+                from server.models3d import store as _m3d_store
+            except Exception as e:
+                return self._json({"ok": False, "message": f"3D Models unavailable: {e}"}, 500)
+            blob = _m3d_store.read_asset(model_id, rel)
+            if blob is None:
+                return self._json({"ok": False, "message": "No such model file."}, 404)
+            ext = rel.rsplit(".", 1)[-1].lower() if "." in rel else ""
+            mime = {"glb": "model/gltf-binary", "gltf": "model/gltf+json",
+                    "bin": "application/octet-stream", "png": "image/png",
+                    "jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(ext, "application/octet-stream")
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(blob)
             return
 
         if path == "/api/version":
@@ -529,6 +661,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "message": f"Fetch failed: {e}"}, 502)
 
         # ── Ollama (proxied so the browser never hits a cross-origin wall)
+        # \u2500\u2500 Dev sitemap + personal links (powers the /dev popup). \u2500\u2500
+        if path == "/api/dev/sitemap":
+            try:
+                from server import devtools as _devtools
+                return self._json({"ok": True, "pages": _devtools.sitemap(),
+                                   "recent": _devtools.recent()})
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+        if path == "/api/dev/links":
+            try:
+                from server import devtools as _devtools
+                return self._json({"ok": True, "links": _devtools.list_links()})
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+
         if path == "/api/ollama/status":
             if not ollama_proxy:
                 return self._json({"ok": False, "running": False, "reason": "proxy module missing"})
@@ -538,6 +685,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if not ollama_proxy:
                 return self._json({"ok": False, "models": []})
             return self._json(ollama_proxy.catalog(OLLAMA_BASE))
+
+        if path == "/api/ollama/timeout":
+            try:
+                from server import devtools as _devtools
+                return self._json({"ok": True,
+                                   "timeoutSec": _devtools.get_ollama_timeout()})
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
 
         if path == "/api/apps":
             if not ALLOW_ACTIONS:
@@ -727,6 +882,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # ── Ollama proxy: same-origin, so zero CORS configuration needed.
         if path.startswith("/api/ollama/"):
+            if path == "/api/ollama/timeout":
+                try:
+                    from server import devtools as _devtools
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+                try:
+                    _p = json.loads(self._read_body() or b"{}")
+                except Exception:
+                    _p = {}
+                _data = _devtools.set_ollama_timeout(_p.get("timeoutSec"))
+                return self._json(_data, 200 if _data.get("ok") else 400)
             if not ollama_proxy:
                 return self._json({"ok": False, "message": "Ollama proxy unavailable"}, 503)
             body = self._read_body()
@@ -765,6 +931,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     model = ""
                 _log(c(36, f"  {glyph(chr(0x2b07), 'v')} pulling model: {model}"))
             return self._stream_ollama(allowed[sub], body, note=note)
+
+        # \u2500\u2500 Dev link writes (same trust level as /api/db writes). \u2500\u2500
+        if path in ("/api/dev/links", "/api/dev/links/delete"):
+            try:
+                from server import devtools as _devtools
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+            try:
+                _p = json.loads(self._read_body() or b"{}")
+            except Exception:
+                _p = {}
+            if path == "/api/dev/links":
+                _data = _devtools.add_link(_p.get("label"), _p.get("url"))
+            else:
+                _data = _devtools.delete_link(_p.get("id"))
+            return self._json(_data, 200 if _data.get("ok") else 400)
 
         if path != "/api/action":
             return self._json({"ok": False, "message": "Not found"}, 404)
@@ -823,6 +1005,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def log_message(self, fmt, *a):
         msg = fmt % a
+        try:
+            from server import devtools as _devtools
+            _devtools.record_hit(msg)
+        except Exception:
+            pass
         if "favicon" in msg or "apple-touch-icon" in msg:
             return
         if " 404 " in msg or " 500 " in msg:

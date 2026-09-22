@@ -240,7 +240,46 @@ def resolve_model(name, base=DEFAULT_OLLAMA):
                       f"Using '{names[0]}'.")
 
 
-def proxy_stream(base, path, method, body_bytes, write_chunk):
+def generate(base=DEFAULT_OLLAMA, model="", prompt="", timeout=None,
+             options=None):
+    """Non-streaming /api/generate for server-side callers (the 3D-model
+    fallback asks Ollama for a parts list). Honors the ollama.timeoutSec
+    setting. Returns {ok, text, model, message?} — never raises."""
+    if timeout is None:
+        try:
+            from server import devtools as _dt
+            timeout = _dt.get_ollama_timeout()
+        except Exception:
+            timeout = 600
+    try:
+        real, _note = resolve_model(model or "", base)
+    except Exception:
+        real = model or ""
+    if not real:
+        return {"ok": False, "text": "", "model": "",
+                "message": "No Ollama models installed. Run:  ollama pull gemma2:2b"}
+    body = {"model": real, "prompt": prompt or "", "stream": False}
+    if options:
+        body["options"] = options
+    try:
+        with _req(base, "/api/generate", "POST", body, timeout) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "text": "", "model": real,
+                "message": "Ollama error %s: %s" % (
+                    e.code, e.read().decode("utf-8", "replace")[:200])}
+    except urllib.error.URLError as e:
+        return {"ok": False, "text": "", "model": real,
+                "message": ("Cannot reach Ollama at %s. Start it with:  ollama serve"
+                            "    (%s)") % (base, getattr(e, "reason", e))}
+    except Exception as e:
+        return {"ok": False, "text": "", "model": real,
+                "message": "Ollama request failed: %s" % e}
+    return {"ok": True, "text": data.get("response", "") or "",
+            "model": real}
+
+
+def proxy_stream(base, path, method, body_bytes, write_chunk, timeout=None):
     """
     Forward a request to Ollama and stream the response back verbatim.
     `write_chunk(bytes)` is called as data arrives.
@@ -250,8 +289,14 @@ def proxy_stream(base, path, method, body_bytes, write_chunk):
     req = urllib.request.Request(
         url, data=body_bytes or None, method=method,
         headers={"Content-Type": "application/json"})
+    if timeout is None:
+        try:
+            from server import devtools as _dt
+            timeout = _dt.get_ollama_timeout()
+        except Exception:
+            timeout = 600
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             while True:
                 chunk = r.read(1024)
                 if not chunk:
@@ -267,10 +312,11 @@ def proxy_stream(base, path, method, body_bytes, write_chunk):
         return 500, str(e)
 
 
-def pull_stream(base, model, write_chunk):
+def pull_stream(base, model, write_chunk, timeout=3600):
     """
     Download a model, streaming ollama's NDJSON progress straight through.
     Lets AURA show a real progress bar instead of a terminal instruction.
     """
     body = json.dumps({"model": model, "stream": True}).encode()
-    return proxy_stream(base, "/api/pull", "POST", body, write_chunk)
+    return proxy_stream(base, "/api/pull", "POST", body, write_chunk,
+                        timeout=timeout)

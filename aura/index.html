@@ -111,6 +111,18 @@
        title="AURA Live — full screen control page" aria-label="AURA Live">
       <span class="dock-ico">🖵</span><span class="dock-lbl">LIVE</span>
     </a>
+    <a class="dock-btn" href="/osint" id="dock-osint" data-flag="page.osint"
+       title="OSINT — real-world investigations" aria-label="OSINT workspace">
+      <span class="dock-ico">🛰</span><span class="dock-lbl">OSINT</span>
+    </a>
+    <a class="dock-btn" href="/games" id="dock-games" data-flag="page.games"
+      title="Game Studio" aria-label="Game Studio">
+      <span class="dock-ico">🎮</span><span class="dock-lbl">GAMES</span>
+    </a>
+    <a class="dock-btn" href="/models" id="dock-models" data-flag="page.models3d"
+      title="3D Models" aria-label="3D Models">
+      <span class="dock-ico">🧊</span><span class="dock-lbl">3D</span>
+    </a>
     <button class="dock-btn" data-panel="devconsole" data-flag="panel.dev" title="Developer console — how AURA thinks" aria-label="Developer console">
       <span class="dock-ico">⌬</span><span class="dock-lbl">DEV</span>
     </button>
@@ -569,6 +581,11 @@
         <label class="field" id="field-ollama" hidden>
           <span>Ollama URL</span>
           <input id="set-ollama-url" type="text" placeholder="http://localhost:11434">
+        </label>
+
+        <label class="field" id="field-ollama-timeout" hidden>
+          <span>Ollama timeout (seconds)</span>
+          <input id="set-ollama-timeout" type="number" min="30" max="3600" step="30">
         </label>
 
         <label class="field">

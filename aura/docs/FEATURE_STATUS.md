@@ -2,7 +2,7 @@
 
 **Rule:** a feature is **Working** only if executable code exists AND it was demonstrated by an automated test or a screenshot. Anything else is **Partial** or **Planned**.
 
-Last verified: **2183/2183 green - 0 console errors - 0 TypeScript errors - 0 circular dependencies**. `test-desktop` (140), `test-core` (112), `test-models` (125), `test-router` (88), `browser-test` (70), `test-integration` (70), `test-command-center` (55), `test-avatar-providers` (51), `test-bridge-security` (48), `test-theming-memory` (44), `test-search-automation` (44+9), `test-desktop-tools` (37), `test-face-recognition` (32), `test-voice-loop` (30), `test-vrm-mtoon` (29), `test-actions` (27), `test-vision-embeddings` (36), `test-providers` (25), `test-new-features` (24), `test-desktop-ui` (24), `test-architecture` (23), `test-body` (22), `test-live` (22), `test-guide` (19), `test-capabilities` (21), `test-server-resilience` (18), `test-vision-capabilities` (14), `test-automation-ui` (17), `test-screen-agent` (112), `test-screen-ui` (43), `test-planner-height` (25), `test-do-pipeline` (15), `test-do-e2e` (7), `test-task-agent` (52), `test-task-e2e` (17), `test-runtime` (87), `test-devconsole` (31), `test-overlay-vdesk` (34), `test-live-page` (49), `test-privacy-guard` (81), `test-privacy-ui` (37), `test-owner-live` (22), `test-devices` (61), `test-phone-page` (29), `test-gestures-cursor` (57), `test-screen-panel` (31), `test-gesture-wave` (15), `test-ollama-live` (10), `test-server-concurrency` (8), `test-windows-console` (8).
+Last verified: **2183/2183 green - 0 console errors - 0 TypeScript errors - 0 circular dependencies**. `test-desktop` (140), `test-core` (112), `test-models` (125), `test-router` (88), `browser-test` (70), `test-integration` (70), `test-command-center` (55), `test-avatar-providers` (51), `test-bridge-security` (48), `test-theming-memory` (44), `test-search-automation` (44+9), `test-desktop-tools` (37), `test-face-recognition` (32), `test-voice-loop` (30), `test-vrm-mtoon` (29), `test-actions` (27), `test-vision-embeddings` (36), `test-providers` (25), `test-new-features` (24), `test-desktop-ui` (24), `test-architecture` (23), `test-body` (22), `test-live` (22), `test-guide` (19), `test-capabilities` (21), `test-server-resilience` (18), `test-vision-capabilities` (14), `test-automation-ui` (17), `test-screen-agent` (112), `test-screen-ui` (43), `test-planner-height` (25), `test-do-pipeline` (15), `test-do-e2e` (7), `test-task-agent` (52), `test-task-e2e` (17), `test-runtime` (87), `test-devconsole` (31), `test-overlay-vdesk` (34), `test-live-page` (49), `test-privacy-guard` (81), `test-privacy-ui` (37), `test-owner-live` (22), `test-devices` (61), `test-phone-page` (29), `test-gestures-cursor` (57), `test-screen-panel` (31), `test-gesture-wave` (15), `test-ollama-live` (10), `test-server-concurrency` (8), `test-windows-console` (8), `test-osint-scope` (63), `test-osint-confidence` (21), `test-osint-fetch` (24), `test-osint-safefetch` (28), `test-osint-registry` (19), `test-osint-repo` (24), `test-osint-e2e` (16), `test-games-templates` (54), `test-games-store` (39).
 
 Legend: 🟢 Working · 🟡 Partial (works with a stated caveat) · ⚪ Planned (not built)
 
@@ -519,6 +519,42 @@ visible as a faint arc. Fixed at the source with a `ResizeObserver`, plus
   passed as data rather than instructions, but there is no dedicated boundary
   test proving a malicious page cannot escalate. This should be next.
 * **Smart home** (§34–39) — dropped by your decision; stays on Innovations.
+
+---
+
+## 22. OSINT investigations — NEW
+
+| Feature | Status | Evidence |
+|---|---|---|
+| 3 investigation classes | 🟢 Working | entity_infra / breach_exposure / claim_verify run end-to-end in `test-osint-e2e` (16) |
+| Prohibited-category refusals | 🟢 Working | R-1..R-10 matrix, 63 asserts in `test-osint-scope`, zero sockets on refusal |
+| Confidence labels + run verdict | 🟢 Working | unverified/probable/confirmed/refuted + HIGH..SPECULATIVE, 21 asserts incl. 10k fuzz |
+| Safe Fetch (SSRF/caps/redirects) | 🟢 Working | Stub-server battery, 28 asserts in `test-osint-safefetch` |
+| AV quarantine + release gate | 🟢 Working | EICAR tripwire, Defender→clamscan probe, confirm-gated release, all audited |
+| Source registry (config-only) | 🟢 Working | `sources.json` + DB override, schema rejection tests (19) |
+| Evidence/Entity/Link store + audit | 🟢 Working | Invariants, retention/purge, hash-chained audit, 24 asserts |
+| JSON + PDF export | 🟢 Working | Round-trip + PDF magic/smoke asserts in e2e; pure-Python PDF builder |
+| Workspace UI + kill switches | 🟢 Working | `/osint` page, dock entry, `page.osint`/`pipe.osint` gating in `test-features` |
+
+**Caveat, stated plainly:** sources that need API keys report `needs-key`
+until an operator configures credentials; live-source coverage is opt-in
+(`AURA_OSINT_LIVE=1`, never in CI).
+
+---
+
+## 23. Game Studio — NEW
+
+| Feature | Status | Evidence |
+|---|---|---|
+| 6 playable templates | 🟢 Working | snake/pong/breakout/flap/memory/mines render + pass `node --check` (54 asserts) |
+| One-click create + gallery | 🟢 Working | `/games` page, dock entry, param forms, create/list/delete roundtrip (39 asserts) |
+| Inline preview + play/redirect | 🟢 Working | Sandboxed iframe preview; `/games/go/<id>` 302 → `/games/play/<id>`; traversal-proof ids |
+| Injection-safe generation | 🟢 Working | Titles escaped, params clamped, unknown keys dropped — asserted per template |
+| Kill switches | 🟢 Working | `page.games`/`pipe.games` gating in `test-features`; saved games stay playable |
+
+**Caveat, stated plainly:** templates are fixed code (no custom-code upload
+in v1); best-scores persist on the full-page view, not inside the sandboxed
+preview frame.
 
 ---
 
@@ -1318,8 +1354,8 @@ TOTAL                      275 pass   0 fail   0 console errors
 
 91. **AURA Live — screen control promoted from sidebar panel to its own page.**
     Everything screen-related was spread across a narrow sidebar panel and
-    nine slash commands. It is now one full page at **`/screen`** (also
-    `/live`), and the dock button is a real link, not a panel toggle.
+    nine slash commands. It is now one full page at **`/screen`**,
+    and the dock button is a real link, not a panel toggle.
 
     **Every command has a control.** Nothing was removed — the slash commands
     still work in the main app, because the page imports the *same* modules

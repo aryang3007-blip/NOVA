@@ -123,6 +123,27 @@ export class LocalActions {
   webSearch(query, maxResults = 6) { return this.run('web_search', { query, maxResults }); }
   webResearch(query, opts = {}) { return this.run('web_research', { query, ...opts }); }
   readPage(url) { return this.run('read_page', { url }); }
+  /* ── OSINT commands (queries use /api/db/osint/* directly) ── */
+  osintCapabilities() { return this.run('osint_capabilities', {}); }
+  osintRunCreate(params) { return this.run('osint_run_create', params || {}); }
+  osintRunCancel(runId) { return this.run('osint_run_cancel', { runId }); }
+  osintRunDelete(runId) { return this.run('osint_run_delete', { runId }); }
+  osintExport(runId, format) { return this.run('osint_export', { runId, format }); }
+  osintQuarantineRelease(runId, sha256, confirm = false) {
+    return this.run('osint_quarantine_release', { runId, sha256, confirm });
+  }
+  gameCapabilities() { return this.run('game_capabilities', {}); }
+  gameCreate(template, params) { return this.run('game_create', { template, params: params || {} }); }
+  gameList() { return this.run('game_list', {}); }
+  gameDelete(id) { return this.run('game_delete', { id }); }
+  model3dCapabilities() { return this.run('model3d_capabilities', {}); }
+  model3dSearch(query) { return this.run('model3d_search', { query }); }
+  model3dCreate(query, prefer) { return this.run('model3d_create', { query, prefer: prefer || null }); }
+  model3dFetch(provider, id) { return this.run('model3d_fetch', { provider, id }); }
+  model3dList() { return this.run('model3d_list', {}); }
+  model3dGet(id) { return this.run('model3d_get', { id }); }
+  model3dDelete(id) { return this.run('model3d_delete', { id }); }
+  model3dSetKey(provider, key) { return this.run('model3d_set_key', { provider, key }); }
 
   /* ── input automation (mouse + keyboard) ──────────────────────────────── */
   automationCapabilities() { return this.run('automation_capabilities', {}); }

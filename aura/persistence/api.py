@@ -15,7 +15,7 @@ from .db import db_manager
 from .vault import credential_vault
 from .repositories import (
     config_repo, memory_repo, device_repo,
-    wake_repo, app_repo, permission_repo, usage_repo
+    wake_repo, app_repo, permission_repo, usage_repo, osint_repo
 )
 from .importer import import_client_storage
 from . import feature_flags
@@ -39,6 +39,152 @@ def _schema():
         n = conn.execute(f"SELECT COUNT(*) FROM {q}").fetchone()[0]
         out.append({"name": t, "rowCount": n, "columns": cols})
     return out
+
+
+# ── OSINT query/command handlers (reads + kill switch + retention + uploads) ──
+_OSINT_ID_RE = __import__("re").compile(r"^[A-Za-z0-9_-]{1,64}$")
+_OSINT_SRC_RE = __import__("re").compile(r"^[a-z0-9_]{1,32}$")
+
+
+def _osint_get(sub, q):
+    try:
+        from server.osint import registry as _reg
+    except Exception:
+        _reg = None
+    parts = sub.split("/")
+
+    if sub == "osint/sources":
+        sources = _reg.live_entries() if _reg else []
+        for s in sources:
+            quota = s.get("quota_per_day")
+            s["quotaLeft"] = (osint_repo.quota_remaining(s["id"], int(quota))
+                              if quota else None)
+        return {"ok": True, "sources": sources,
+                "retentionDays": osint_repo.get_retention_days()}, 200
+
+    if sub == "osint/runs":
+        try:
+            limit = int(q.get("limit", 20) or 20)
+        except Exception:
+            limit = 20
+        return {"ok": True, "runs": osint_repo.list_runs(limit)}, 200
+
+    if sub == "osint/audit":
+        try:
+            limit = int(q.get("limit", 50) or 50)
+        except Exception:
+            limit = 50
+        kind = (q.get("kind") or "").strip() or None
+        ok, bad = osint_repo.verify_chain()
+        return {"ok": True, "entries": osint_repo.audit_list(limit, kind),
+                "chain": {"intact": ok, "badSeq": bad}}, 200
+
+    if len(parts) == 4 and parts[0] == "osint" and parts[1] == "runs":
+        rid, tail = parts[2], parts[3]
+        if not _OSINT_ID_RE.match(rid):
+            return {"ok": False, "code": "bad_target", "message": "Bad run id."}, 400
+        try:
+            if tail == "status":
+                run = osint_repo.get_run(rid)
+                return {"ok": True, "state": run.get("state"),
+                        "progress": osint_repo.progress(rid),
+                        "banner": run.get("banner"),
+                        "degraded": run.get("degraded")}, 200
+            if tail == "results":
+                return {"ok": True, **osint_repo.results(rid)}, 200
+            if tail == "findings":
+                label = (q.get("label") or "").strip() or None
+                if label and label not in ("unverified", "probable", "confirmed", "refuted"):
+                    return {"ok": False, "message": "Bad label filter."}, 400
+                return {"ok": True, "findings": osint_repo.list_findings(rid, label)}, 200
+        except KeyError:
+            return {"ok": False, "code": "run_not_found", "message": "No such run."}, 404
+        except Exception as e:
+            return {"ok": False, "message": "Database error: %s" % e}, 500
+
+    if len(parts) == 5 and parts[0] == "osint" and parts[1] == "runs" \
+            and parts[3] == "evidence":
+        rid, eid = parts[2], parts[4]
+        if not _OSINT_ID_RE.match(rid) or not _OSINT_ID_RE.match(eid):
+            return {"ok": False, "code": "bad_target", "message": "Bad id."}, 400
+        try:
+            ev = osint_repo.get_evidence(eid)
+            if ev.get("run_id") != rid:
+                return {"ok": False, "message": "Evidence is not from that run."}, 404
+            mine = [f["id"] for f in osint_repo.list_findings(rid)
+                    if eid in (f.get("evidence_ids") or [])]
+            return {"ok": True, "evidence": ev, "findingIds": mine}, 200
+        except KeyError:
+            return {"ok": False, "message": "No such evidence."}, 404
+        except Exception as e:
+            return {"ok": False, "message": "Database error: %s" % e}, 500
+
+    return {"ok": False, "message": "Unknown GET route: /api/db/%s" % sub}, 404
+
+
+def _osint_post(sub, payload):
+    parts = sub.split("/")
+
+    if len(parts) == 3 and parts[0] == "osint" and parts[1] == "sources":
+        sid = parts[2]
+        if not _OSINT_SRC_RE.match(sid):
+            return {"ok": False, "message": "Bad source id."}, 400
+        enabled = payload.get("enabled")
+        if isinstance(enabled, int) and enabled in (0, 1):
+            enabled = bool(enabled)
+        if not isinstance(enabled, bool):
+            return {"ok": False, "message": "enabled must be true or false."}, 400
+        osint_repo.set_enabled(sid, enabled)
+        osint_repo.audit_append(kind="source", run_id=None,
+                                summary="source %s %s" % (sid, "enabled" if enabled else "DISABLED"),
+                                detail={"source": sid, "enabled": enabled})
+        return {"ok": True, "id": sid, "enabled": enabled}, 200
+
+    if sub == "osint/retention":
+        if payload.get("purge") is True:
+            return {"ok": True, **osint_repo.purge_expired(),
+                    "retentionDays": osint_repo.get_retention_days()}, 200
+        if "days" in payload:
+            try:
+                days = osint_repo.set_retention_days(int(payload["days"]))
+            except Exception:
+                return {"ok": False, "message": "days must be 1..3650."}, 400
+            osint_repo.audit_append(kind="retention", run_id=None,
+                                    summary="retention window set to %d days" % days,
+                                    detail={"days": days})
+            return {"ok": True, "retentionDays": days}, 200
+        return {"ok": False, "message": "Send {days} or {purge:true}."}, 400
+
+    if sub == "osint/uploads":
+        import base64 as _b64
+        import secrets as _secrets
+        name = str(payload.get("name") or "upload")[:80]
+        b64 = payload.get("b64") or ""
+        if not isinstance(b64, str) or not b64 or len(b64) > 5_500_000:
+            return {"ok": False,
+                    "message": "Image required as base64 (≤ ~4 MB)."}, 400
+        try:
+            blob = _b64.b64decode(b64, validate=True)
+        except Exception:
+            return {"ok": False, "message": "Bad base64."}, 400
+        if len(blob) > 4_000_000 or len(blob) < 32:
+            return {"ok": False, "message": "Image must be 32 bytes..4 MB."}, 400
+        # magic check: JPEG / PNG / WebP only — anything else is refused
+        is_img = (blob[:3] == b"\xff\xd8\xff"
+                  or blob[:8] == b"\x89PNG\r\n\x1a\n"
+                  or (blob[:4] == b"RIFF" and blob[8:12] == b"WEBP"))
+        if not is_img:
+            return {"ok": False, "message": "Not a JPEG/PNG/WebP image."}, 400
+        try:
+            from server.osint import safefetch as _sf
+            ref = "up_%s" % _secrets.token_hex(6)
+            out = _sf.quarantine(ref, name, bytes(blob))
+        except Exception as e:
+            return {"ok": False, "message": "Quarantine failed: %s" % e}, 500
+        return {"ok": True, "ref": ref, "sha256": out["sha256"],
+                "av": out["av"].get("verdict")}, 200
+
+    return {"ok": False, "message": "Unknown POST route: /api/db/%s" % sub}, 404
 
 
 class PersistenceAPIHandler:
@@ -159,6 +305,9 @@ class PersistenceAPIHandler:
             }
             return {"ok": True, "export": data}, 200
 
+
+        if sub == "osint" or sub.startswith("osint/"):
+            return _osint_get(sub, q)
         return {"ok": False, "message": f"Unknown GET route: {path}"}, 404
 
     @staticmethod
@@ -396,6 +545,9 @@ class PersistenceAPIHandler:
             stats = import_client_storage(storage)
             return {"ok": True, **stats}, 200
 
+
+        if sub == "osint" or sub.startswith("osint/"):
+            return _osint_post(sub, payload or {})
         return {"ok": False, "message": f"Unknown POST route: {path}"}, 404
 
     @staticmethod

@@ -23,6 +23,7 @@ If any of that is not acceptable for your threat model, simply don't pass
 --allow-actions. AURA runs fully without it.
 """
 
+import hashlib
 import os
 import platform
 import re
@@ -31,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import webbrowser
 
 SYSTEM = platform.system()          # 'Windows' | 'Darwin' | 'Linux'
@@ -1170,6 +1172,18 @@ def dispatch(action, params):
         if _feature_off("pipe.desktop"):
             return {"ok": False, "disabled": True, "code": "feature_off",
                     "message": "Desktop actions are turned off in Master Controls."}
+    if action.startswith("osint_"):
+        if _feature_off("pipe.osint"):
+            return {"ok": False, "disabled": True, "code": "feature_off",
+                    "message": "OSINT pipeline is turned off in Master Controls."}
+    if action.startswith("game_"):
+        if _feature_off("pipe.games"):
+            return {"ok": False, "disabled": True, "code": "feature_off",
+                    "message": "Game Studio pipeline is turned off in Master Controls."}
+    if action.startswith("model3d_"):
+        if _feature_off("pipe.models3d"):
+            return {"ok": False, "disabled": True, "code": "feature_off",
+                    "message": "3D Models pipeline is turned off in Master Controls."}
 
     if action == "open_app":
         return open_app(p.get("app"), p.get("arg"))
@@ -1390,6 +1404,153 @@ def dispatch(action, params):
             return {"ok": bool(pages and pages[0].get("ok")), **(pages[0] if pages else {})}
         return websearch.research(p.get("query", ""), p.get("depth"),
                                   p.get("maxResults", 6), p.get("readCount", 3))
+
+    # ── OSINT commands (queries live under /api/db/osint/*) ───────────────
+    if action.startswith("osint_"):
+        try:
+            from server.osint import orchestrator as _osint_orch
+            from server.osint import report as _osint_report
+            from server.osint import registry as _osint_reg
+            from server.osint import antivirus as _osint_av
+            from persistence.repositories import osint_repo as _osint_repo
+        except Exception as e:
+            return {"ok": False, "message": "OSINT module unavailable: %s" % e}
+        if action == "osint_capabilities":
+            try:
+                sources = _osint_reg.live_entries()
+            except Exception as e:
+                return {"ok": False, "message": "OSINT registry unreadable: %s" % e}
+            armed = any(s["id"] in ("port_scan", "dir_enum") and s.get("enabled")
+                        for s in sources)
+            try:
+                engine, _exe = _osint_av.platform_scanner()
+            except Exception:
+                engine = None
+            return {"ok": True,
+                    "sources": [{"id": s["id"], "name": s["name"],
+                                 "classes": s.get("classes"),
+                                 "contact": s.get("contact"),
+                                 "enabled": s.get("enabled"),
+                                 "needsKey": s.get("auth") != "none",
+                                 "hasKey": bool(s.get("has_credential")),
+                                 "breaker": s.get("breaker"),
+                                 "legal_notes": s.get("legal_notes")}
+                                for s in sources],
+                    "activeProbesArmed": armed,
+                    "av": {"engine": engine or "none"},
+                    "retentionDays": _osint_repo.get_retention_days()}
+        if action == "osint_run_create":
+            return _osint_orch.create_run(p)
+        if action == "osint_run_cancel":
+            return _osint_orch.cancel_run(p.get("runId") or p.get("run_id"))
+        if action == "osint_run_delete":
+            return _osint_orch.delete_run(p.get("runId") or p.get("run_id"))
+        if action == "osint_quarantine_release":
+            return _osint_av.release(p.get("runId") or p.get("run_id") or "",
+                                     p.get("sha256") or "",
+                                     confirm=bool(p.get("confirm")))
+        if action == "osint_export":
+            run_id = p.get("runId") or p.get("run_id") or ""
+            fmt = str(p.get("format") or "json").lower()
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", run_id):
+                return {"ok": False, "code": "bad_target", "message": "Bad run id."}
+            if fmt not in ("json", "pdf"):
+                return {"ok": False, "code": "bad_target",
+                        "message": "format must be json or pdf."}
+            try:
+                data = _osint_report.json_bytes(run_id) if fmt == "json" \
+                    else _osint_report.pdf_bytes(run_id)
+            except KeyError:
+                return {"ok": False, "code": "run_not_found", "message": "No such run."}
+            except Exception as e:
+                return {"ok": False, "code": "export_failed",
+                        "message": "Export failed: %s" % e}
+            exp_dir, err = _resolve_path("~/Documents/AURA/osint-exports",
+                                         must_exist=False)
+            if err:
+                return {"ok": False, "message": err}
+            try:
+                os.makedirs(exp_dir, exist_ok=True)
+            except Exception as e:
+                return {"ok": False, "message": "Export folder unwritable: %s" % e}
+            name = "osint-%s-%d.%s" % (run_id[:12], int(time.time()), fmt)
+            dest, err = _resolve_path(os.path.join(exp_dir, name), must_exist=False)
+            if err:
+                return {"ok": False, "message": err}
+            try:
+                with open(dest, "wb") as f:
+                    f.write(data)
+            except Exception as e:
+                return {"ok": False, "message": "Export write failed: %s" % e}
+            digest = hashlib.sha256(data).hexdigest()
+            try:
+                _osint_repo.audit_append(kind="export", run_id=run_id,
+                                         summary="exported %s (%s, %d bytes)"
+                                                 % (name, fmt, len(data)),
+                                         detail={"sha256": digest, "format": fmt})
+            except Exception:
+                pass
+            return {"ok": True, "file": {
+                "name": name, "path": dest,
+                "mime": "application/json" if fmt == "json" else "application/pdf",
+                "sizeBytes": len(data), "sha256": digest},
+                "download": "/api/db/osint/runs/%s/export?format=%s" % (run_id, fmt)}
+        return {"ok": False, "message": "Unknown OSINT action '%s'." % action}
+
+    # \u2500\u2500 Game Studio (templates render locally; play via /games/play/<id>) \u2500\u2500
+    if action.startswith("game_"):
+        try:
+            from server.games import studio as _game_studio
+        except Exception as e:
+            return {"ok": False, "message": "Game Studio unavailable: %s" % e}
+        if action == "game_capabilities":
+            try:
+                return {"ok": True, "templates": _game_studio.templates()}
+            except Exception as e:
+                return {"ok": False,
+                        "message": "Game catalog unreadable: %s" % e}
+        if action == "game_create":
+            return _game_studio.create(p.get("template"), p.get("params"))
+        if action == "game_list":
+            return _game_studio.list_games()
+        if action == "game_delete":
+            return _game_studio.delete_game(p.get("id"))
+        return {"ok": False, "message": "Unknown game action '%s'." % action}
+
+    # \u2500\u2500 3D Models (library search, text-to-3D, procedural fallback) \u2500\u2500
+    if action.startswith("model3d_"):
+        try:
+            from server.models3d import studio as _m3d
+        except Exception as e:
+            return {"ok": False, "message": "3D Models unavailable: %s" % e}
+        if action == "model3d_capabilities":
+            return _m3d.capabilities()
+        if action == "model3d_search":
+            return _m3d.search_library(p.get("query"))
+        if action == "model3d_create":
+            return _m3d.create(p.get("query"), prefer=p.get("prefer"))
+        if action == "model3d_fetch":
+            return _m3d.fetch(p.get("provider"), p.get("id"))
+        if action == "model3d_list":
+            return _m3d.list_models()
+        if action == "model3d_get":
+            return _m3d.get_model(p.get("id"))
+        if action == "model3d_delete":
+            return _m3d.delete_model(p.get("id"))
+        if action == "model3d_set_key":
+            prov = p.get("provider")
+            if prov not in ("sketchfab", "meshy"):
+                return {"ok": False, "message": "Unknown 3D provider."}
+            key = (p.get("key") or "").strip()
+            if not key:
+                return {"ok": False, "message": "Empty key."}
+            try:
+                from persistence.vault import credential_vault
+                credential_vault.set_key(prov, key)
+            except Exception as e:
+                return {"ok": False, "message": "Vault unavailable: %s" % e}
+            return {"ok": True, "provider": prov}
+        return {"ok": False, "message": "Unknown 3D action '%s'." % action}
 
     # ── input automation (highest risk — see automation.py) ──────────────
     if action.startswith("automation_"):

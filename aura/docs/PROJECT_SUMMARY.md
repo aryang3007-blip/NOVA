@@ -20,7 +20,7 @@ The primary AURA interface at `http://localhost:8000` (`index.html`). Contains:
 - **Right panels**: Collapsible panels (CHAT, VISION, GESTURES, COMMAND CENTER, WARDROBE, INNOVATIONS)
 - **MIC & VOICE toggles** at the dock
 
-### AURA Live (`/screen` or `/live`)
+### AURA Live (`/screen`)
 Full-screen control & vision interface at `http://localhost:8000/screen` (`live.html`). Contains:
 - **Hero section**: Screen sharing controls, statistics, reticle marker
 - **ASK view**: Ask questions about the current screen
@@ -30,7 +30,7 @@ Full-screen control & vision interface at `http://localhost:8000/screen` (`live.
 - **TRACE view**: Activity log of model calls and decisions
 - **SETTINGS view**: Vision AI engine, capture settings, marker style
 
-### Android Companion (`/phone` or `/companion`)
+### Android Companion (`/phone`)
 Phone pairing and control interface at `http://localhost:8000/phone`. Features:
 - Device pairing with 6-digit code
 - Paired device list

@@ -9,6 +9,7 @@
  * PRIORITY ORDER (first match wins):
  *   1. SAFETY        — refuse/deflect before anything else acts
  *   2. SYSTEM        — AURA's own UI controls (stop, clear, theme, camera)
+ *   2b. MODEL3D      — 3D model creation ("create a model of…")
  *   3. TOOL/ACTION   — desktop actions: launch app, volume, screenshot
  *   4. MATH          — arithmetic, unit conversion  ← BEFORE knowledge
  *   5. LOCAL         — time, memory recall, vision, self-description
@@ -27,12 +28,13 @@ import { detectIntent as detectLocalIntent, evaluateMath } from './local-core.js
 import { matchGuide } from './guide.js';
 
 export const PRIORITY = {
-  SAFETY: 1, SYSTEM: 2, TOOL: 3, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CONVERSATION: 8,
+  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, TOOL: 3, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CONVERSATION: 8,
 };
 
 export const ROUTE = {
   SAFETY: 'safety', SYSTEM: 'system', TOOL: 'tool', MATH: 'math',
   GUIDE: 'guide', LOCAL: 'local', WEB: 'web', CONVERSATION: 'conversation',
+  MODEL3D: 'model3d',
 };
 
 /**
@@ -234,6 +236,30 @@ export function checkWeb(text, { liveDataEnabled = true } = {}) {
 
 /* ── the router ──────────────────────────────────────────────────────── */
 
+/* ── stage 2b: 3D model creation ────────────────────────────── */
+
+const MODEL3D_PATTERNS = [
+  /\b(?:create|make|build|generate)\b.{0,30}?\b3-?d\s+models?\b\s*(?:of\s+)?(.+)$/i,
+  /\b(?:create|make|build|generate)\b\s+(?:me\s+)?an?\s+model\s+of\s+(.+)$/i,
+];
+const MODEL3D_GUARD = /\b(?:role|fashion|glamou?r|runway)\s+model\b/i;
+
+export function checkModel3D(text) {
+  const t = String(text || "");
+  if (IS_QUESTION_ABOUT.test(t) || MODEL3D_GUARD.test(t)) return null;
+  for (const rx of MODEL3D_PATTERNS) {
+    const m = rx.exec(t);
+    if (!m) continue;
+    const query = m[1].trim().replace(/\?+$/, '').trim();
+    if (!query) continue;
+    return {
+      route: ROUTE.MODEL3D, priority: PRIORITY.MODEL3D, confidence: 0.92,
+      reason: 'model3d:create', payload: { query },
+    };
+  }
+  return null;
+}
+
 export class IntentRouter {
   /** @param {{logger?:Function}} opts */
   constructor({ logger = null } = {}) {
@@ -242,6 +268,7 @@ export class IntentRouter {
     this.stages = [
       { name: 'safety', priority: PRIORITY.SAFETY, fn: (t) => checkSafety(t) },
       { name: 'system', priority: PRIORITY.SYSTEM, fn: (t) => checkSystem(t) },
+      { name: 'model3d', priority: PRIORITY.MODEL3D, fn: (t) => checkModel3D(t) },
       { name: 'tool', priority: PRIORITY.TOOL, fn: (t, c) => checkTool(t, c) },
       { name: 'math', priority: PRIORITY.MATH, fn: (t) => checkMath(t) },
       { name: 'guide', priority: PRIORITY.GUIDE, fn: (t, c) => checkGuide(t, c) },
