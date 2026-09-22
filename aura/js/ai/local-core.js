@@ -413,7 +413,11 @@ export function detectIntent(text) {
     return { intent: 'memory-recall' };
   if (/\b(my name is|call me|i am|i'm)\s+([a-z][a-z .'-]{1,30})$/i.test(t)) {
     const m = /\b(?:my name is|call me|i am|i'm)\s+([a-z][a-z .'-]{1,30})$/i.exec(t);
-    return { intent: 'set-name', name: m[1].trim().replace(/[.]$/, '') };
+    const possName = m[1].trim().replace(/[.]$/, '');
+    // "i am bored/tired/…" is a state, not a name — don't claim it.
+    if (!/^(bored|tired|sleepy|hungry|sad|happy|sick|lonely|broke|lost|stuck|busy|free|back|here|done|ready)$/i.test(possName)) {
+      return { intent: 'set-name', name: possName };
+    }
   }
   if (/\b(what('| i)?s my name|who am i|do you know my name)\b/.test(low)) return { intent: 'get-name' };
 

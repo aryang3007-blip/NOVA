@@ -1602,6 +1602,16 @@ def dispatch(action, params):
             return {"ok": True, "provider": prov}
         return {"ok": False, "message": "Unknown 3D action '%s'." % action}
 
+    # ── capabilities (unified tool registry: NL -> cap_run -> markdown) ──
+    if action == "cap_list" or action == "cap_run":
+        try:
+            from server.capabilities import registry as _caps
+        except Exception as e:
+            return {"ok": False, "message": "Capabilities unavailable: %s" % e}
+        if action == "cap_list":
+            return _caps.cap_list()
+        return _caps.cap_run(p.get("cap"), p.get("params") or {})
+
     # ── input automation (highest risk — see automation.py) ──────────────
     if action.startswith("automation_"):
         try:

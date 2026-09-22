@@ -71,7 +71,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
          test-command-interpreter test-device-voice test-resizers \
-         test-proactive test-wake-engine test-intent-3d test-intent-play; do
+         test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap; do
   run "$t" node "tests/$t.mjs"
 done
 
@@ -112,6 +112,7 @@ run test-models3d-glb python3 tests/test-models3d-glb.py
 run test-models3d-studio python3 tests/test-models3d-studio.py
 run test-usage python3 tests/test-usage.py
 run test-devices python3 tests/test-devices.py
+run test-unicap python3 tests/test-unicap.py
 run test-overlay-vdesk python3 tests/test-overlay-vdesk.py
 run_raw test-capabilities '[0-9]+ passed' python3 tests/test-capabilities.py
 run test-ollama-live python3 tests/test-ollama-live.py

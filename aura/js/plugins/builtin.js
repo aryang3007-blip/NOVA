@@ -843,6 +843,76 @@ export function registerBuiltins(registry, ctx) {
       },
     }],
   });
+
+  /* ── capabilities ──────────────────────────────────────────────── */
+  registry.register({
+    id: 'cap', name: 'Capabilities', description: 'Run any unified capability by name.',
+    commands: [{
+      name: 'cap', usage: '/cap [name] [args…]', help: 'List or run capabilities: /cap qr hello',
+      run: async (args) => {
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const words = String(args || '').trim().split(/\s+/).filter(Boolean);
+        if (!words.length) {
+          let list;
+          try { list = await act('cap_list'); }
+          catch (e) { return `⚠ Capability list failed: ${e.message}`; }
+          if (!list || list.ok !== true) return `⚠ ${list?.message || 'cap_list failed'}`;
+          const lines = [`🧰 **${list.count} capabilities** — \`/cap <name> <args>\`:`];
+          for (const [name, c] of Object.entries(list.capabilities || {})) {
+            lines.push(`• \`${name}\`${c.online ? ' 🌐' : ''} — ${c.description}`);
+          }
+          return lines.join('\n');
+        }
+        const cap = words[0].toLowerCase();
+        const rest = words.slice(1);
+        const params = {};
+        const free = [];
+        for (const w of rest) {
+          const kv = /^([a-zA-Z_]+)=(.*)$/.exec(w);
+          if (kv) params[kv[1]] = kv[2];
+          else free.push(w);
+        }
+        const PRIMARY = { qr: 'text', weather: 'place', forecast: 'place', news: 'topic',
+          stocks: 'symbol', crypto: 'coin', forex: 'currency', sports: 'competition',
+          translate: 'text', joke: 'kind', fact: 'kind', entertain: 'kind', cocktail: 'query',
+          workout: 'level', recipe: 'query', nutrition: 'food', rps: 'move', guess: 'guess',
+          hangman: 'letter', wordle: 'word', trivia: 'answer', factor: 'n', base_convert: 'value',
+          random_password: 'length', files_list: 'path', files_find: 'name', files_read: 'path',
+          files_organize: 'folder', photo: 'device', app_list: 'query', image_info: 'path',
+          image_compress: 'path', image_convert: 'path', bmi: 'weight_kg', bmr: 'weight_kg' };
+        const text = free.join(' ');
+        if (text && (cap === 'translate' || cap === 'base_convert')) {
+          const m = /^(.*?)\s+to\s+(\S+)\s*$/.exec(text);
+          if (m) { params.text = params.value = undefined; params[cap === 'translate' ? 'text' : 'value'] = m[1];
+            params[cap === 'translate' ? 'target' : 'to'] = m[2]; }
+          else if (PRIMARY[cap]) params[PRIMARY[cap]] = text;
+        } else if (text && cap === 'random_number') {
+          const nums = text.match(/\d+/g) || [];
+          if (nums[0]) params.min = nums[0];
+          if (nums[1]) params.max = nums[1];
+        } else if (text && cap === 'images_to_pdf') {
+          params.paths = text.split(/\s+and\s+|,/).map(s => s.trim()).filter(Boolean);
+        } else if (text && PRIMARY[cap]) {
+          params[PRIMARY[cap]] = text;
+        }
+        for (const k of Object.keys(params)) if (params[k] === undefined) delete params[k];
+        let res;
+        try { res = await act('cap_run', { cap, params }); }
+        catch (e) { return `⚠ Capability failed: ${e.message}`; }
+        if (!res) return '⚠ No response from server.';
+        return res.ok ? (res.markdown || 'Done.') : `⚠ ${res.message || 'Capability failed.'}`;
+      },
+    }],
+  });
 }
 
 export default registerBuiltins;

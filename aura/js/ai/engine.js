@@ -347,6 +347,12 @@ export class AIEngine {
       if (handled) return;
     }
 
+    // Unified capability registry: one dispatcher, markdown replies.
+    if (decision.route === ROUTE.CAPABILITY) {
+      const handled = await this._runCapability(decision.payload);
+      if (handled) return;
+    }
+
     if (decision.route === ROUTE.TOOL && this.desktop?.initialized) {
       const handled = await this._runDesktopAction(decision.payload.action, 'router');
       if (handled) return;
@@ -676,6 +682,17 @@ export class AIEngine {
           bus.emit('memory:stored', { key: p.key, value: p.value, confidence: 0.9 });
           return { success: true, tool: spec.name, message: `Remembered ${p.key}: ${p.value}` };
         }
+        case 'capability': {
+          const A = (typeof window !== 'undefined') ? window.localActions : null;
+          if (!A?.available) return { success: false, tool: spec.name,
+            message: A?.disabledReason || 'Capabilities need the local server (python3 serve.py --allow-actions).',
+            error: 'not_available' };
+          const r = await A.run('cap_run', { cap: p.capability, params: p.args || {} });
+          if (!r) return { success: false, tool: spec.name, message: 'Capability bridge unreachable.', error: 'execution_failed' };
+          return { success: r.ok === true, tool: spec.name,
+                   message: r.ok ? (r.markdown || 'Done.') : (r.message || 'Capability failed.'),
+                   error: r.ok ? undefined : (r.code || 'execution_failed') };
+        }
         default:
           return { success: false, tool: spec.name, message: `Unknown service "${spec.service}".`, error: 'not_available' };
       }
@@ -772,6 +789,48 @@ export class AIEngine {
   /** Answer 'i wanna play a game' with real options: installed games
    *  detected on this machine, pinned Quick-access web games, and the
    *  OS store search for more. Never invents titles. */
+  /** Execute one capability via the bridge and stream its markdown.
+   *  Remembers the latest organize preview token so "yes, organize it"
+   *  confirms without the user copying anything. */
+  async _runCapability(payload = {}) {
+    const cap = String(payload?.cap || '').trim();
+    if (!cap) return false;
+    try {
+      const A = window.localActions;
+      if (!A?.capRun) {
+        await this._streamLocalText(
+          '\u26A0 Capabilities are not available in this client.', { emotion: 'confused' });
+        return true;
+      }
+      const params = { ...(payload.params || {}) };
+      if (params.token === '__LAST__') {
+        const last = this._lastOrganize || null;
+        if (!last || (Date.now() - last.at) > 10 * 60 * 1000) {
+          await this._streamLocalText(
+            'That preview expired — say “organize …” again and I\u2019ll show a fresh plan.', { emotion: 'confused' });
+          return true;
+        }
+        params.token = last.token;
+        params.folder = params.folder || last.folder;
+      }
+      const res = await A.capRun(cap, params);
+      if (res && res.ok === true) {
+        if (cap === 'files_organize' && res.data && res.data.cap_token) {
+          this._lastOrganize = { token: res.data.cap_token,
+            folder: params.folder || 'Downloads', at: Date.now() };
+        }
+        await this._streamLocalText(res.markdown || 'Done.', { emotion: 'confident' });
+      } else {
+        await this._streamLocalText(
+          `\u26A0 ${res?.message || 'Capability failed.'}`, { emotion: 'confused' });
+      }
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 Capability failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
   async _runGameplay() {
     try {
       const A = window.localActions;

@@ -34,6 +34,11 @@ python-docx>=1.1
 # Without it the 6-digit code still works; the QR simply does not appear.
 qrcode>=7.4
 
+# Image utilities for the capability layer: /cap qr, /cap image_compress,
+# image_convert, images_to_pdf. Without it those capabilities say how to
+# enable themselves instead of failing silently.
+pillow>=10.0
+
 # Always-on wake word: the Python voice service owns the mic, confirms with
 # whisper, and posts detections to the server. Select it in the browser via
 # Settings -> Voice -> Wake engine -> "Python voice service". Without these

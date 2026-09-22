@@ -123,6 +123,10 @@ export class LocalActions {
   webSearch(query, maxResults = 6) { return this.run('web_search', { query, maxResults }); }
   webResearch(query, opts = {}) { return this.run('web_research', { query, ...opts }); }
   readPage(url) { return this.run('read_page', { url }); }
+
+  /* ── capabilities (unified tool registry: NL → cap → markdown) ────────── */
+  capList() { return this.run('cap_list', {}); }
+  capRun(cap, params = {}) { return this.run('cap_run', { cap, params }); }
   /* ── OSINT commands (queries use /api/db/osint/* directly) ── */
   osintCapabilities() { return this.run('osint_capabilities', {}); }
   osintRunCreate(params) { return this.run('osint_run_create', params || {}); }
