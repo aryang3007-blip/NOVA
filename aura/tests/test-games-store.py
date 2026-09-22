@@ -109,5 +109,20 @@ ok("double delete → not_found",
 d3 = studio.delete_game("bogus")
 ok("delete bad id → invalid_id", d3.get("code") == "invalid_id", str(d3))
 
+g1 = studio.create("snake", {"title": "pin me"})
+g2 = studio.create("pong", {"title": "stay loose"})
+ok("pin on",
+   studio.set_pinned(g1["game"]["id"], True).get("pinned") is True)
+_pinned_first = studio.list_games()["games"]
+ok("pinned sorts first + flag survives reload",
+   _pinned_first[0]["id"] == g1["game"]["id"]
+   and _pinned_first[0]["pinned"] is True)
+ok("pin off",
+   studio.set_pinned(g1["game"]["id"], False).get("pinned") is False)
+ok("pin missing → not_found",
+   studio.set_pinned("0123456789abcdef", True).get("code") == "not_found")
+ok("pin bad id → invalid_id",
+   studio.set_pinned("bogus", True).get("code") == "invalid_id")
+
 print("\n\x1b[36mPASS %d\x1b[0m \x1b[31mFAIL %d\x1b[0m" % (P, F))
 sys.exit(1 if F else 0)

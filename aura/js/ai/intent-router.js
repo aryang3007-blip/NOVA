@@ -10,6 +10,7 @@
  *   1. SAFETY        — refuse/deflect before anything else acts
  *   2. SYSTEM        — AURA's own UI controls (stop, clear, theme, camera)
  *   2b. MODEL3D      — 3D model creation ("create a model of…")
+ *   2c. GAMEPLAY     — generic play-a-game requests ("i wanna play")
  *   3. TOOL/ACTION   — desktop actions: launch app, volume, screenshot
  *   4. MATH          — arithmetic, unit conversion  ← BEFORE knowledge
  *   5. LOCAL         — time, memory recall, vision, self-description
@@ -28,13 +29,14 @@ import { detectIntent as detectLocalIntent, evaluateMath } from './local-core.js
 import { matchGuide } from './guide.js';
 
 export const PRIORITY = {
-  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, TOOL: 3, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CONVERSATION: 8,
+  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, GAMEPLAY: 2.6, TOOL: 3, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CONVERSATION: 8,
 };
 
 export const ROUTE = {
   SAFETY: 'safety', SYSTEM: 'system', TOOL: 'tool', MATH: 'math',
   GUIDE: 'guide', LOCAL: 'local', WEB: 'web', CONVERSATION: 'conversation',
   MODEL3D: 'model3d',
+  GAMEPLAY: 'gameplay',
 };
 
 /**
@@ -260,6 +262,31 @@ export function checkModel3D(text) {
   return null;
 }
 
+/* ── stage 2c: generic play-a-game requests ─────────────── */
+
+const GAMEPLAY_PATTERNS = [
+  /\b(?:wanna|want to|would like to|feel like)\b.{0,30}?\bplay(?:ing)?\b.{0,25}?\bgames?\b/i,
+  /^\s*play\s+(?:a|some)\s+games?\b/i,
+  /\bwhat\b.{0,15}?\bgames?\b.{0,15}?\b(?:can|do|should)\s+i\s+play\b/i,
+  /\bwhich\b.{0,15}?\bgames?\b.{0,20}?(?:have|installed|got)\b/i,
+];
+const GAMEPLAY_GUARD = /\b(?:music|song|songs|video|videos|movie|movies|audio|playlist|album|track|thrones)\b/i;
+
+export function checkGameplay(text) {
+  const t = String(text || "");
+  if (GAMEPLAY_GUARD.test(t)) return null;
+  for (const rx of GAMEPLAY_PATTERNS) {
+    const re = typeof rx === "string" ? new Function("return (" + rx + ")")() : rx;
+    if (re.test(t)) {
+      return {
+        route: ROUTE.GAMEPLAY, priority: PRIORITY.GAMEPLAY, confidence: 0.9,
+        reason: 'gameplay:wanna-play', payload: {},
+      };
+    }
+  }
+  return null;
+}
+
 export class IntentRouter {
   /** @param {{logger?:Function}} opts */
   constructor({ logger = null } = {}) {
@@ -269,6 +296,7 @@ export class IntentRouter {
       { name: 'safety', priority: PRIORITY.SAFETY, fn: (t) => checkSafety(t) },
       { name: 'system', priority: PRIORITY.SYSTEM, fn: (t) => checkSystem(t) },
       { name: 'model3d', priority: PRIORITY.MODEL3D, fn: (t) => checkModel3D(t) },
+      { name: 'gameplay', priority: PRIORITY.GAMEPLAY, fn: (t) => checkGameplay(t) },
       { name: 'tool', priority: PRIORITY.TOOL, fn: (t, c) => checkTool(t, c) },
       { name: 'math', priority: PRIORITY.MATH, fn: (t) => checkMath(t) },
       { name: 'guide', priority: PRIORITY.GUIDE, fn: (t, c) => checkGuide(t, c) },

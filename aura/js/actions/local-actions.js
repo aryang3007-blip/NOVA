@@ -136,6 +136,9 @@ export class LocalActions {
   gameCreate(template, params) { return this.run('game_create', { template, params: params || {} }); }
   gameList() { return this.run('game_list', {}); }
   gameDelete(id) { return this.run('game_delete', { id }); }
+  gamePin(id, pinned) { return this.run('game_pin', { id, pinned: !!pinned }); }
+  gameGenerate(prompt) { return this.run('game_generate', { prompt }); }
+  appGames() { return this.run('app_games', {}); }
   model3dCapabilities() { return this.run('model3d_capabilities', {}); }
   model3dSearch(query) { return this.run('model3d_search', { query }); }
   model3dCreate(query, prefer) { return this.run('model3d_create', { query, prefer: prefer || null }); }

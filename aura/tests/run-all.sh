@@ -71,7 +71,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
          test-command-interpreter test-device-voice test-resizers \
-         test-proactive test-wake-engine test-intent-3d; do
+         test-proactive test-wake-engine test-intent-3d test-intent-play; do
   run "$t" node "tests/$t.mjs"
 done
 
@@ -106,6 +106,7 @@ run test-osint-repo python3 tests/test-osint-repo.py
 run test-osint-e2e python3 tests/test-osint-e2e.py
 run test-games-templates python3 tests/test-games-templates.py
 run test-games-store python3 tests/test-games-store.py
+run test-games-generate python3 tests/test-games-generate.py
 run test-devtools python3 tests/test-devtools.py
 run test-models3d-glb python3 tests/test-models3d-glb.py
 run test-models3d-studio python3 tests/test-models3d-studio.py

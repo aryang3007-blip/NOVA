@@ -797,6 +797,52 @@ export function registerBuiltins(registry, ctx) {
       },
     }],
   });
+
+  /* ── play a game ───────────────────────────────────────────────── */
+  registry.register({
+    id: 'play', name: 'Play a game', description: 'Installed games, quick access, store.',
+    commands: [{
+      name: 'play', usage: '/play', help: 'What games can I play?',
+      run: async () => {
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        let res;
+        try {
+          res = await act('app_games');
+        } catch (e) { return `⚠ Game lookup failed: ${e.message}`; }
+        if (!res || res.ok !== true) return `⚠ Could not scan installed apps: ${res?.message || 'unknown error'}`;
+        let pinned = [];
+        try {
+          const gl = await act('game_list');
+          if (gl && gl.ok === true) pinned = (gl.games || []).filter(g => g.pinned);
+        } catch {}
+        const found = res.games || [];
+        const lines = [];
+        if (found.length) {
+          lines.push('🎮 **Installed games** — `/open <name>` to launch:');
+          found.slice(0, 12).forEach(g => lines.push(`• **${g.name}** — \`/open ${g.name}\``));
+          if (found.length > 12) lines.push(`• …and ${found.length - 12} more.`);
+        } else {
+          lines.push('No installed games spotted (I look for names like Roblox, Steam, Minecraft).');
+        }
+        if (pinned.length) {
+          lines.push('', '📌 **Your Quick-access web games**:');
+          pinned.forEach(g => lines.push(`• [${g.title}](${g.playUrl})`));
+        }
+        const store = String(res.store_search || '').replace('{q}', 'games');
+        lines.push('', `More in the store: [search “games”](${store})`);
+        return lines.join('\n');
+      },
+    }],
+  });
 }
 
 export default registerBuiltins;

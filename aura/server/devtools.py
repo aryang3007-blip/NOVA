@@ -6,6 +6,7 @@ strings. Also owns the Ollama request-timeout setting.
 """
 
 import collections
+import os
 import re
 import time
 from urllib.parse import urlparse
@@ -189,3 +190,107 @@ def set_ollama_timeout(value):
         return {"ok": False, "code": "save_failed",
                 "message": "Could not save the timeout: %s" % e}
     return {"ok": True, "timeoutSec": v}
+
+
+# ── code explorer ─────────────────────────────────────────────────────
+# Browse + edit the app's own files from /dev. Rooted at the repo root so
+# Launcher.bat and guides/ are visible too. AURA_DEV_ROOT overrides the
+# root for tests. Reads are open (localhost dev page); WRITES are gated
+# by the server token in serve.py. New files can't be created here.
+
+_SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv",
+              ".mypy_cache"}
+_MAX_LISTED = 3000
+_MAX_FILE_BYTES = 512 * 1024
+
+
+def _files_root():
+    override = os.environ.get("AURA_DEV_ROOT")
+    if override:
+        return os.path.abspath(override)
+    here = os.path.dirname(os.path.abspath(__file__))  # aura/server
+    return os.path.abspath(os.path.join(here, "..", ".."))
+
+
+def _safe_path(rel):
+    root = _files_root()
+    rel = (rel or "").replace("\\", "/").strip("/")
+    if not rel:
+        return None
+    dest = os.path.abspath(os.path.join(root, rel))
+    try:
+        if os.path.commonpath([root, dest]) != root:
+            return None
+    except ValueError:
+        return None
+    return dest
+
+
+def list_files():
+    root = _files_root()
+    out = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames
+                             if d not in _SKIP_DIRS and not d.startswith("."))
+        for fn in sorted(filenames):
+            if fn.startswith("."):
+                continue
+            full = os.path.join(dirpath, fn)
+            try:
+                size = os.path.getsize(full)
+            except OSError:
+                continue
+            out.append({"path": os.path.relpath(full, root).replace("\\", "/"),
+                        "bytes": size})
+            if len(out) >= _MAX_LISTED:
+                truncated = True
+                break
+        if truncated:
+            break
+    out.sort(key=lambda e: e["path"])
+    return {"ok": True, "root": os.path.basename(root) or root,
+            "files": out, "truncated": truncated}
+
+
+def read_file(rel):
+    dest = _safe_path(rel)
+    if dest is None or not os.path.isfile(dest):
+        return {"ok": False, "code": "not_found",
+                "message": "No such file."}
+    try:
+        if os.path.getsize(dest) > _MAX_FILE_BYTES:
+            return {"ok": False, "code": "too_big",
+                    "message": "File is over 512 KB — not shown."}
+        with open(dest, "rb") as f:
+            raw = f.read()
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"ok": False, "code": "binary",
+                "message": "Not a text file — not shown."}
+    except OSError as e:
+        return {"ok": False, "code": "read_failed",
+                "message": "Could not read: %s" % e}
+    return {"ok": True, "path": (rel or "").strip("/"), "text": text,
+            "bytes": len(raw)}
+
+
+def write_file(rel, text):
+    dest = _safe_path(rel)
+    if dest is None or not os.path.isfile(dest):
+        return {"ok": False, "code": "not_found",
+                "message": "No such file. (New files can't be created here.)"}
+    if not isinstance(text, str):
+        return {"ok": False, "code": "bad_value",
+                "message": "Text must be a string."}
+    raw = text.encode("utf-8")
+    if len(raw) > _MAX_FILE_BYTES:
+        return {"ok": False, "code": "too_big",
+                "message": "512 KB limit."}
+    try:
+        with open(dest, "wb") as f:
+            f.write(raw)
+    except OSError as e:
+        return {"ok": False, "code": "write_failed",
+                "message": "Could not save: %s" % e}
+    return {"ok": True, "path": (rel or "").strip("/"), "bytes": len(raw)}

@@ -37,10 +37,10 @@ def sec(t):
 
 sec("CATALOG")
 tpls = studio.templates()
-ok("6 templates ship", len(tpls) == 6, str(len(tpls)))
+ok("7 templates ship", len(tpls) == 7, str(len(tpls)))
 ok("expected ids",
    {t["id"] for t in tpls} == {"snake", "pong", "breakout", "flap",
-                               "memory", "mines"})
+                               "memory", "mines", "tictactoe"})
 shape_ok = all(t.get("name") and t.get("desc") and isinstance(t.get("params"), list)
                for t in tpls)
 ok("name + desc + params on all", shape_ok)
@@ -61,6 +61,8 @@ MARKERS = {
     "flap": ("pipes.push", "flap()", "requestAnimationFrame", "touchstart"),
     "memory": ("gridTemplateColumns", "EMOJI", "flip", "Solved in"),
     "mines": ("flood", "contextmenu", "flagmode", "Boom!"),
+    "tictactoe": ("minimax", "$('board')", "Draw!",
+                  "botMove", "aura_ttt"),
 }
 for t in tpls:
     gid = t["id"]
@@ -81,7 +83,7 @@ for t in tpls:
 
 sec("ESCAPING — titles can't inject")
 evil = "<script>alert(1)</script><img src=x onerror=y>"
-for gid in ("snake", "memory", "mines"):
+for gid in ("snake", "memory", "mines", "tictactoe"):
     html = studio.render(gid, {"title": evil})
     ok("%s: evil title escaped" % gid,
        "&lt;script&gt;" in html and "<script>alert" not in html

@@ -341,6 +341,12 @@ export class AIEngine {
       if (handled) return;
     }
 
+    // Generic play-a-game: installed games, quick access, store link.
+    if (decision.route === ROUTE.GAMEPLAY) {
+      const handled = await this._runGameplay();
+      if (handled) return;
+    }
+
     if (decision.route === ROUTE.TOOL && this.desktop?.initialized) {
       const handled = await this._runDesktopAction(decision.payload.action, 'router');
       if (handled) return;
@@ -763,6 +769,53 @@ export class AIEngine {
    * Route a structured action through the Action Manager and report back.
    * @returns {Promise<boolean>} handled?
    */
+  /** Answer 'i wanna play a game' with real options: installed games
+   *  detected on this machine, pinned Quick-access web games, and the
+   *  OS store search for more. Never invents titles. */
+  async _runGameplay() {
+    try {
+      const A = window.localActions;
+      if (!A?.appGames) {
+        await this._streamLocalText(
+          '\u26A0 Game lookup is not available in this client.',
+          { emotion: 'confused' });
+        return true;
+      }
+      const res = await A.appGames();
+      if (!res || res.ok !== true) {
+        await this._streamLocalText(
+          `\u26A0 Could not scan installed apps: ${res?.message || 'unknown error'}`,
+          { emotion: 'confused' });
+        return true;
+      }
+      let pinned = [];
+      try {
+        const gl = await A.gameList();
+        if (gl && gl.ok === true) pinned = (gl.games || []).filter(g => g.pinned);
+      } catch {}
+      const found = res.games || [];
+      const lines = [];
+      if (found.length) {
+        lines.push('\U0001F3AE **Installed games** — say `/open <name>` to launch:');
+        found.slice(0, 12).forEach(g => lines.push(`\u2022 **${g.name}** — \`/open ${g.name}\``));
+        if (found.length > 12) lines.push(`\u2022 \u2026and ${found.length - 12} more.`);
+      } else {
+        lines.push('I could not spot installed games (I look for names like Roblox, Steam, Minecraft).');
+      }
+      if (pinned.length) {
+        lines.push('', '\U0001F4CC **Your Quick-access web games**:');
+        pinned.forEach(g => lines.push(`\u2022 [${g.title}](${g.playUrl})`));
+      }
+      const store = String(res.store_search || '').replace('{q}', 'games');
+      lines.push('', `More in the store: [search \u201cgames\u201d](${store})`);
+      await this._streamLocalText(lines.join('\n'), { emotion: 'confident' });
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 Game lookup failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
   /** Build a 3D model from a MODEL3D routing decision. Always announces
    *  itself first (builds can take minutes), then reports the real result. */
   async _runModel3D(payload = {}) {

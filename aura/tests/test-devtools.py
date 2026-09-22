@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-AURA :: devtools tests (sitemap + personal links + recent ring + timeout).
+AURA :: devtools tests (sitemap + links + recent + timeout + files).
 ==========================================================================
     python3 tests/test-devtools.py
 """
@@ -123,6 +123,31 @@ ok("floor 30", devtools.set_ollama_timeout(5)["timeoutSec"] == 30)
 ok("ceiling 3600", devtools.set_ollama_timeout(99999)["timeoutSec"] == 3600)
 ok("garbage rejected",
    devtools.set_ollama_timeout("abc")["code"] == "bad_value")
+
+sec("CODE EXPLORER")
+_ftmp = tempfile.mkdtemp(prefix="aura-devfiles-")
+os.makedirs(os.path.join(_ftmp, "sub"))
+open(os.path.join(_ftmp, "a.py"), "w").write("print(1)\n")
+open(os.path.join(_ftmp, "sub", "b.txt"), "w").write("hi")
+open(os.path.join(_ftmp, "bin.dat"), "wb").write(b"\x00\x01\x02\xff")
+os.environ["AURA_DEV_ROOT"] = _ftmp
+_fl = devtools.list_files()
+ok("lists files recursively",
+   {f["path"] for f in _fl["files"]} == {"a.py", "sub/b.txt", "bin.dat"},
+   str(_fl)[:150])
+ok("read ok", devtools.read_file("sub/b.txt").get("text") == "hi")
+ok("binary refused", devtools.read_file("bin.dat")["code"] == "binary")
+ok("missing honest", devtools.read_file("nope")["code"] == "not_found")
+ok("traversal blocked (read)",
+   devtools.read_file("../x")["code"] == "not_found")
+ok("write round-trip",
+   devtools.write_file("a.py", "print(2)\n")["ok"] is True
+   and open(os.path.join(_ftmp, "a.py")).read() == "print(2)\n")
+ok("traversal blocked (write)",
+   devtools.write_file("../../evil", "x")["code"] == "not_found")
+ok("new files refused",
+   devtools.write_file("new.txt", "x")["code"] == "not_found")
+del os.environ["AURA_DEV_ROOT"]
 
 print("\n\x1b[36mPASS %d\x1b[0m \x1b[31mFAIL %d\x1b[0m" % (P, F))
 sys.exit(1 if F else 0)

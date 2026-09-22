@@ -22,6 +22,16 @@
   </section>
 
   <section>
+    <h2>Generate with AI</h2>
+    <p class="muted">Describe a game — your local Ollama model writes it as one self-contained file.</p>
+    <div class="gen-row">
+      <input id="gen-q" type="text" maxlength="300" placeholder="e.g. snake but the apples move">
+      <button id="gen-go" class="btn">Generate</button>
+    </div>
+    <div id="gen-status" class="muted"></div>
+  </section>
+
+  <section>
     <h2>My games <span id="count" class="muted"></span></h2>
     <div id="games" class="grid"><p class="muted">Loading…</p></div>
   </section>

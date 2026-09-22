@@ -23,6 +23,16 @@ function actions() {
   return localActions;
 }
 
+function withTimeout(promise, ms, label) {
+  var timer = null;
+  var gate = new Promise(function (_, reject) {
+    timer = setTimeout(function () { reject(new Error(label + " timed out")); }, ms);
+  });
+  return Promise.race([promise, gate]).then(function (v) {
+    clearTimeout(timer); return v;
+  }, function (e) { clearTimeout(timer); throw e; });
+}
+
 function fmtBytes(n) {
   n = Number(n) || 0;
   if (n < 1024) return n + ' B';
@@ -335,7 +345,14 @@ function closeViewer() {
 /* ── boot ──────────────────────────────────────────────────────────── */
 
 async function boot() {
-  await actions().init();
+  try {
+    await withTimeout(actions().init(), 10000, 'Action bridge');
+  } catch (e) {
+    var msg = 'Studio unavailable: ' + e.message + ' \u2014 is serve.py running with --allow-actions?';
+    document.getElementById('providers').innerHTML = '<span class="muted">' + esc(msg) + '</span>';
+    document.getElementById('models').innerHTML = '<p class="muted">' + esc(msg) + '</p>';
+    return;
+  }
   document.getElementById('go').addEventListener('click', doCreate);
   document.getElementById('find').addEventListener('click', doSearch);
   document.getElementById('q').addEventListener('keydown', function (e) {

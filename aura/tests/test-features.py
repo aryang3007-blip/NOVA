@@ -982,7 +982,7 @@ except Exception as e:
 try:
     from server.games import studio as _studio
     _tpls = _studio.templates()
-    ok("studio ships 6 templates", len(_tpls) == 6, str(len(_tpls)))
+    ok("studio ships 7 templates", len(_tpls) == 7, str(len(_tpls)))
     _h = _studio.render("snake", {"title": "<b>x</b>"})
     ok("template render escapes titles",
        "&lt;b&gt;" in _h and "<b>x</b>" not in _h)
@@ -1000,17 +1000,17 @@ try:
        _g2.get("code") == "feature_off" and _g2.get("disabled") is True, str(_g2)[:100])
     _ff3.set_flag("pipe.games", True)
     _c2 = _bridge.dispatch("game_capabilities", {})
-    ok("game_capabilities lists 6 templates",
-       _c2.get("ok") is True and len(_c2.get("templates", [])) == 6)
+    ok("game_capabilities lists 7 templates",
+       _c2.get("ok") is True and len(_c2.get("templates", [])) == 7)
     _u2 = _bridge.dispatch("game_nope", {})
     ok("unknown game action degrades honestly",
        _u2.get("ok") is False and "Unknown game action" in str(_u2.get("message")))
     _games_js = open(os.path.join(_UI_DIR, "js", "games.js"), encoding="utf-8").read()
     _m3d_js = open(os.path.join(_UI_DIR, "js", "models3d.js"), encoding="utf-8").read()
     ok("games page imports + inits the action client (no stuck Loading...)",
-       "actions/local-actions.js" in _games_js and "await actions().init()" in _games_js)
+       "actions/local-actions.js" in _games_js and "withTimeout(actions().init()" in _games_js)
     ok("models page imports + inits the action client",
-       "actions/local-actions.js" in _m3d_js and "await actions().init()" in _m3d_js)
+       "actions/local-actions.js" in _m3d_js and "withTimeout(actions().init()" in _m3d_js)
 except Exception as e:
     ok("bridge games gate", False, "%s: %s" % (type(e).__name__, e))
 

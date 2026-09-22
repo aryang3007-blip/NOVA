@@ -188,6 +188,18 @@ export function interpretSpokenCommand(text) {
     if (m) return `/say ${m[1].trim()}`;
   }
 
+  // ── play a game ("i want to play a game") ────────────────────────
+  {
+    if (!/\b(?:music|song|songs|video|videos|movie|movies|audio|playlist|album|track|thrones)\b/i.test(t)) {
+      if (/\b(?:wanna|want to|would like to|feel like)\b.{0,30}?\bplay(?:ing)?\b.{0,25}?\bgames?\b/i.test(t)
+        || /^\s*play\s+(?:a|some)\s+games?\b/i.test(t)
+        || /\bwhat\b.{0,15}?\bgames?\b.{0,15}?\b(?:can|do|should)\s+i\s+play\b/i.test(t)
+        || /\bwhich\b.{0,15}?\bgames?\b.{0,20}?(?:have|installed|got)\b/i.test(t)) {
+        return '/play';
+      }
+    }
+  }
+
   // ── 3D model ("create a model of X", "build me a 3d model of Y") ───
   {
     if (!/^\s*(how|what|why|when|where|explain|tell me)\b/i.test(t)

@@ -17,6 +17,11 @@ main { max-width: 1080px; margin: 0 auto; }
 section { margin-top: 22px; }
 h2 { font-size: 18px; margin-bottom: 12px; }
 .muted { opacity: 0.6; font-size: 14px; }
+.gen-row { display: flex; gap: 8px; margin: 10px 0 6px; }
+.gen-row input[type="text"] { flex: 1; font: inherit; color: #e8ecf8;
+  background: #0b1020; border: 1px solid #2a3560; border-radius: 8px;
+  padding: 9px 12px; }
+#gen-status { min-height: 20px; }
 .grid {
   display: grid; gap: 14px;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));

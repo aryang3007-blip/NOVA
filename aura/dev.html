@@ -124,6 +124,21 @@
   </div>
   <div id="tasks"><div class="rel"><div class="rel-head">Loading task timeline…</div></div></div>
 
+  <h2>Code explorer <span class="tag" style="font-size:.6rem">view + edit app files</span></h2>
+  <div class="code" style="margin-bottom:.6rem">
+    Browse and edit the app&apos;s own files. Saving needs the server token (automatic on this page).
+    <span id="code-status" class="tag">…</span>
+  </div>
+  <div style="display:flex;gap:.6rem;align-items:flex-start">
+    <div id="code-tree" class="rel" style="flex:0 0 260px;max-height:420px;overflow:auto"></div>
+    <div style="flex:1;min-width:0">
+      <div class="code" style="margin-bottom:.4rem"><span id="code-path">pick a file &rarr;</span>
+        <button id="code-save" class="tag" style="cursor:pointer;float:right">SAVE</button>
+      </div>
+      <textarea id="code-text" class="code" style="width:100%;min-height:380px;resize:vertical" spellcheck="false"></textarea>
+    </div>
+  </div>
+
   <div id="sitemap-modal" class="sm-hidden">
     <div class="sm-box">
       <div class="sm-head">
@@ -348,6 +363,60 @@ fetch('/api/version', { cache: 'no-store' })
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") smModal.classList.add("sm-hidden");
   });
+
+  /* ── code explorer ── */
+  const codeTree = document.getElementById("code-tree");
+  const codeText = document.getElementById("code-text");
+  const codePath = document.getElementById("code-path");
+  const codeStatus = document.getElementById("code-status");
+  let codeCurrent = "";
+  let codeDirty = false;
+  async function loadTree() {
+    codeStatus.textContent = "loading…";
+    try {
+      const d = await (await fetch("/api/dev/files", { cache: "no-store" })).json();
+      if (!d.ok) { codeStatus.textContent = "unavailable"; return; }
+      codeStatus.textContent = d.files.length + " files";
+      codeTree.innerHTML = "";
+      d.files.forEach((f) => {
+        const b = document.createElement("button");
+        b.className = "tag";
+        b.style.cssText = "display:block;width:100%;text-align:left;margin:0 0 2px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        b.textContent = f.path;
+        b.title = f.path + " (" + f.bytes + " B)";
+        b.addEventListener("click", () => loadFile(f.path));
+        codeTree.appendChild(b);
+      });
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  }
+  async function loadFile(rel) {
+    if (codeDirty && !window.confirm("Discard unsaved changes?")) return;
+    codeStatus.textContent = "reading " + rel + "…";
+    try {
+      const d = await (await fetch("/api/dev/file?path=" + encodeURIComponent(rel), { cache: "no-store" })).json();
+      if (!d.ok) { codeStatus.textContent = d.message || "Could not read."; return; }
+      codeCurrent = d.path; codeDirty = false;
+      codePath.textContent = d.path + " (" + d.bytes + " B)";
+      codeText.value = d.text;
+      codeStatus.textContent = "loaded";
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  }
+  codeText.addEventListener("input", () => { codeDirty = true; });
+  document.getElementById("code-save").addEventListener("click", async () => {
+    if (!codeCurrent) return;
+    codeStatus.textContent = "saving…";
+    try {
+      const t = await (await fetch("/api/token", { cache: "no-store" })).json();
+      const r = await fetch("/api/dev/file", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-AURA-Token": t.token || "" },
+        body: JSON.stringify({ path: codeCurrent, text: codeText.value }) });
+      const d = await r.json();
+      if (!d.ok) { codeStatus.textContent = d.message || "Could not save."; return; }
+      codeDirty = false;
+      codeStatus.textContent = "saved (" + d.bytes + " B)";
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  });
+  loadTree();
 </script>
 </body>
 </html>

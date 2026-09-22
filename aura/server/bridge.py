@@ -1123,6 +1123,50 @@ def detect_installed_apps():
             "message": f"Found {len(apps)} installed applications on {SYSTEM}."}
 
 
+# Names that mark an installed app as (probably) a game or launcher.
+# Substring match on the lowercased display name — deliberately broad;
+# the reply labels these as detected, never certain.
+GAME_KEYWORDS = ("roblox", "steam", "minecraft", "fortnite",
+    "epic games", "valorant", "league of legends", "overwatch",
+    "apex legends", "counter-strike", "cs2", "dota", "grand theft",
+    "gta v", "fifa", "ea sports fc", "xbox", "gog galaxy", "ubisoft",
+    "battle.net", "battlenet", "blizzard", "riot client", "itch",
+    "game pass", "genshin", "honkai", "stardew", "terraria", "among us",
+    "fall guys", "rocket league", "call of duty", "battlefield",
+    "the sims", "sims 4", "civilization", "age of empires", "chess",
+    "solitaire", "tetris", "minesweeper", "pinball", "sega", "atari",
+    "retroarch", "dolphin emulator", "pcsx2", "cemu", "yuzu", "ryujinx",
+    "dosbox", "scummvm", "playnite", "geforce now", "lunar client",
+    "badlion", "curseforge", "modrinth", "technic")
+
+STORE_SEARCH = {
+    "Windows": "ms-windows-store://search/?query={q}",
+    "Darwin": "https://apps.apple.com/us/search?term={q}",
+    "Linux": "https://flathub.org/apps/search?q={q}",
+}
+
+
+def game_like_apps():
+    """Installed apps that look like games + the OS store search URL."""
+    try:
+        found = detect_installed_apps()
+    except Exception as e:
+        return {"ok": False, "os": SYSTEM, "games": [],
+                "message": "App scan failed: %s" % e}
+    if not found.get("ok"):
+        return {"ok": False, "os": SYSTEM, "games": [],
+                "message": found.get("message", "App scan failed.")}
+    games = []
+    for a in found.get("apps", []):
+        name = (a.get("name") or "").lower()
+        if any(k in name for k in GAME_KEYWORDS):
+            games.append({"id": a.get("id"), "name": a.get("name"),
+                          "path": a.get("path")})
+    return {"ok": True, "os": SYSTEM, "games": games,
+            "store_search": STORE_SEARCH.get(SYSTEM, STORE_SEARCH["Linux"]),
+            "message": "Found %d game-like apps on %s." % (len(games), SYSTEM)}
+
+
 # ── dispatcher ────────────────────────────────────────────────────────────
 def _feature_off(flag_id):
     """Master Controls gate for bridge actions. FAIL-OPEN: if flags cannot
@@ -1199,6 +1243,8 @@ def dispatch(action, params):
         return screenshot()
     if action == "list_apps":
         return {"ok": True, "apps": list_apps(), "os": SYSTEM}
+    if action == "app_games":
+        return game_like_apps()
 
     if action == "running_apps":
         return running_apps()
@@ -1515,6 +1561,10 @@ def dispatch(action, params):
             return _game_studio.list_games()
         if action == "game_delete":
             return _game_studio.delete_game(p.get("id"))
+        if action == "game_pin":
+            return _game_studio.set_pinned(p.get("id"), p.get("pinned"))
+        if action == "game_generate":
+            return _game_studio.generate(p.get("prompt"), p.get("model") or "")
         return {"ok": False, "message": "Unknown game action '%s'." % action}
 
     # \u2500\u2500 3D Models (library search, text-to-3D, procedural fallback) \u2500\u2500

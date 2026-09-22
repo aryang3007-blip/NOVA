@@ -1,4 +1,5 @@
-"""AURA Game Studio — casual templates: flap, memory, minesweeper."""
+"""AURA Game Studio — casual templates: flap, memory, minesweeper,
+tic-tac-toe (vs a minimax bot)."""
 
 from . import themes
 
@@ -333,6 +334,130 @@ def render_mines(c):
     return themes.shell(c["title"], c["theme"], MINES_BODY, script, MINES_CSS)
 
 
+# ── tictactoe ─────────────────────────────────────────────────────────
+TTT_BODY = """<div class="hud">You (X) <b id="w">0</b> &middot; Bot (O) <b id="l">0</b> &middot; Draws <b id="d">0</b></div>
+<div id="board"></div>
+<div class="controls"><button id="restart">Restart</button></div>
+<div class="msg" id="msg"></div>
+<div class="hint">You are X — click a square. Hard mode never loses.</div>"""
+
+TTT_SCRIPT = """var DIFF='{{DIFF}}';
+var COLX='{{ACC}}',COLO='{{ACC2}}',FG='{{FG}}';
+var WINS=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+var board,over,tally;
+function $(id){return document.getElementById(id);}
+function loadTally(){
+  tally={w:0,l:0,d:0};
+  try{
+    var raw=localStorage.getItem('aura_ttt');
+    if(raw){var p=JSON.parse(raw);tally.w=p.w|0;tally.l=p.l|0;tally.d=p.d|0;}
+  }catch(e){}
+}
+function saveTally(){
+  try{localStorage.setItem('aura_ttt',JSON.stringify(tally));}catch(e){}
+}
+function hud(){$('w').textContent=tally.w;$('l').textContent=tally.l;$('d').textContent=tally.d;}
+function msg(x){$('msg').textContent=x;}
+function winner(b){
+  for(var i=0;i<WINS.length;i++){
+    var a=WINS[i];
+    if(b[a[0]]&&b[a[0]]===b[a[1]]&&b[a[1]]===b[a[2]])return b[a[0]];
+  }
+  return b.indexOf('')<0?'D':null;
+}
+function minimax(b,turn,depth){
+  var w=winner(b);
+  if(w==='O')return 10-depth;
+  if(w==='X')return depth-10;
+  if(w==='D')return 0;
+  var best=turn==='O'?-99:99,i,s;
+  for(i=0;i<9;i++){
+    if(b[i])continue;
+    b[i]=turn;
+    s=minimax(b,turn==='O'?'X':'O',depth+1);
+    b[i]='';
+    if(turn==='O'){if(s>best)best=s;}else{if(s<best)best=s;}
+  }
+  return best;
+}
+function botMove(){
+  var empty=[],i;
+  for(i=0;i<9;i++)if(!board[i])empty.push(i);
+  if(!empty.length)return;
+  var pick;
+  if(DIFF==='easy'){
+    pick=empty[Math.floor(Math.random()*empty.length)];
+  }else{
+    var best=-99;
+    pick=empty[0];
+    for(i=0;i<empty.length;i++){
+      board[empty[i]]='O';
+      var s=minimax(board,'X',0);
+      board[empty[i]]='';
+      if(s>best){best=s;pick=empty[i];}
+    }
+  }
+  board[pick]='O';
+}
+function draw(){
+  var bd=$('board');
+  bd.innerHTML='';
+  for(var i=0;i<9;i++){
+    (function(i){
+      var c=document.createElement('button');
+      c.className='cell';
+      c.textContent=board[i];
+      c.style.color=board[i]==='X'?COLX:COLO;
+      c.addEventListener('click',function(){play(i);});
+      bd.appendChild(c);
+    })(i);
+  }
+}
+function finish(w){
+  over=true;
+  if(w==='X'){tally.w++;msg('You win! 🎉');}
+  else if(w==='O'){tally.l++;msg('Bot wins! 🤖');}
+  else{tally.d++;msg("Draw! Nobody blinks.");}
+  saveTally();hud();
+}
+function play(i){
+  if(over||board[i])return;
+  board[i]='X';
+  var w=winner(board);
+  if(w){draw();finish(w);return;}
+  botMove();
+  w=winner(board);
+  draw();
+  if(w)finish(w);
+  else msg('Your move (X)');
+}
+function reset(){
+  board=['','','','','','','','',''];
+  over=false;draw();msg('Your move (X)');
+}
+function boot(){
+  loadTally();hud();reset();
+  $('restart').addEventListener('click',reset);
+}
+boot();"""
+
+
+TTT_CSS = """#board{display:grid;grid-template-columns:repeat(3,96px);gap:8px;justify-content:center;margin:14px 0;}
+.cell{width:96px;height:96px;font-size:44px;font-weight:800;cursor:pointer;border-radius:12px;
+border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);color:#fff;}
+.cell:hover{background:rgba(255,255,255,.12);}"""
+
+
+def render_tictactoe(c):
+    script = TTT_SCRIPT.replace("{{DIFF}}",
+                                "easy" if c.get("difficulty") == "easy" else "hard")
+    pal = themes.palette(c["theme"])
+    for key in ("BG", "FG", "ACC", "ACC2"):
+        script = script.replace("{{" + key + "}}", pal[key.lower()])
+    return themes.shell(c["title"], c["theme"], TTT_BODY, script,
+                        extra_css=TTT_CSS)
+
+
 GAMES = (
     {"id": "flap", "name": "Flappy Clone",
      "desc": "Flap through the pipes. One button, zero mercy.",
@@ -344,6 +469,12 @@ GAMES = (
      "params": ({"name": "pairs", "label": "Pairs", "type": "int",
                  "default": 8, "min": 6, "max": 12},),
      "render": render_memory},
+    {"id": "tictactoe", "name": "Tic-Tac-Toe",
+     "desc": "Noughts and crosses vs the bot. Hard mode never loses.",
+     "params": ({"name": "difficulty", "label": "Bot skill",
+                 "type": "enum", "default": "hard",
+                 "options": ["easy", "hard"]},),
+     "render": render_tictactoe},
     {"id": "mines", "name": "Minesweeper",
      "desc": "Clear the field. First click is always safe.",
      "params": ({"name": "size", "label": "Board size", "type": "int",

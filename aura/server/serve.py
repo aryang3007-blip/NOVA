@@ -675,6 +675,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"ok": True, "links": _devtools.list_links()})
             except Exception as e:
                 return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+        if path == "/api/dev/files":
+            try:
+                from server import devtools as _devtools
+                return self._json(_devtools.list_files())
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+        if path == "/api/dev/file":
+            try:
+                from server import devtools as _devtools
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+            _q = parse_qs(urlparse(self.path).query)
+            return self._json(_devtools.read_file((_q.get("path") or [""])[0]))
 
         if path == "/api/ollama/status":
             if not ollama_proxy:
@@ -946,6 +959,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _data = _devtools.add_link(_p.get("label"), _p.get("url"))
             else:
                 _data = _devtools.delete_link(_p.get("id"))
+            return self._json(_data, 200 if _data.get("ok") else 400)
+
+        if path == "/api/dev/file":
+            if not self._authed():
+                return self._json({"ok": False, "message": "Invalid or missing token."}, 401)
+            try:
+                from server import devtools as _devtools
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Dev tools unavailable: {e}"}, 500)
+            try:
+                _p = json.loads(self._read_body() or b"{}")
+            except Exception:
+                _p = {}
+            _data = _devtools.write_file(_p.get("path"), _p.get("text"))
             return self._json(_data, 200 if _data.get("ok") else 400)
 
         if path != "/api/action":

@@ -21,6 +21,16 @@ function actions() {
   return localActions;
 }
 
+function withTimeout(promise, ms, label) {
+  var timer = null;
+  var gate = new Promise(function (_, reject) {
+    timer = setTimeout(function () { reject(new Error(label + " timed out")); }, ms);
+  });
+  return Promise.race([promise, gate]).then(function (v) {
+    clearTimeout(timer); return v;
+  }, function (e) { clearTimeout(timer); throw e; });
+}
+
 function paramField(spec) {
   var id = 'p-' + spec.name;
   var html = '<label class="fld"><span>' + esc(spec.label || spec.name) + '</span>';
@@ -81,6 +91,29 @@ function createGame(t, card) {
   });
 }
 
+function doGenerate() {
+  var q = document.getElementById('gen-q').value.trim();
+  if (!q) { toast('Describe the game first.'); return; }
+  var btn = document.getElementById('gen-go');
+  btn.disabled = true;
+  document.getElementById('gen-status').textContent = 'Asking your local model — this can take a minute…';
+  actions().gameGenerate(q).then(function (res) {
+    btn.disabled = false;
+    document.getElementById('gen-status').textContent = '';
+    if (!res || res.ok !== true) {
+      toast('Could not generate: ' + ((res && res.message) || 'unknown error'));
+      return;
+    }
+    toast('Generated "' + (res.game.title || 'game') + '"');
+    loadGames();
+    openPreview(res.game);
+  }).catch(function (e) {
+    btn.disabled = false;
+    document.getElementById('gen-status').textContent = '';
+    toast('Could not generate: ' + e.message);
+  });
+}
+
 function fmtDate(ts) {
   try {
     return new Date(ts * 1000).toLocaleString();
@@ -98,16 +131,27 @@ function renderGames(list) {
   list.forEach(function (g) {
     var card = document.createElement('div');
     card.className = 'card game';
-    card.innerHTML = '<h3>' + esc(g.title) + '</h3>'
+    card.innerHTML = '<h3>' + (g.pinned ? '\U0001F4CC ' : '') + esc(g.title) + '</h3>'
       + '<p class="desc"><span class="tag">' + esc(g.template) + '</span>'
       + ' <span class="tag">' + esc(g.theme) + '</span></p>'
       + '<p class="meta">' + esc(fmtDate(g.created_at)) + '</p>'
       + '<div class="row">'
       + '<button class="btn small preview">Preview</button>'
       + '<a class="btn small ghost" href="' + esc(g.playUrl) + '" target="_blank" rel="noopener">Play ↗</a>'
+      + '<button class="btn small ghost pin">' + (g.pinned ? '\U0001F4CC Pinned' : '\U0001F4CC Pin') + '</button>'
       + '<button class="btn small danger">Delete</button>'
       + '</div>';
     card.querySelector('.preview').addEventListener('click', function () { openPreview(g); });
+    card.querySelector('.pin').addEventListener('click', function () {
+      actions().gamePin(g.id, !g.pinned).then(function (res) {
+        if (!res || res.ok !== true) {
+          toast('Pin failed: ' + ((res && res.message) || 'unknown error'));
+          return;
+        }
+        toast(res.pinned ? 'Pinned to Quick access \U0001F4CC' : 'Unpinned');
+        loadGames();
+      }).catch(function (e) { toast('Pin failed: ' + e.message); });
+    });
     card.querySelector('.danger').addEventListener('click', function () {
       if (!window.confirm('Delete "' + g.title + '"?')) return;
       actions().gameDelete(g.id).then(function (res) {
@@ -151,7 +195,18 @@ function loadGames() {
 }
 
 async function boot() {
-  await actions().init();
+  try {
+    await withTimeout(actions().init(), 10000, 'Action bridge');
+  } catch (e) {
+    var msg = 'Studio unavailable: ' + e.message + ' \u2014 is serve.py running with --allow-actions?';
+    document.getElementById('templates').innerHTML = '<p class="muted">' + esc(msg) + '</p>';
+    document.getElementById('games').innerHTML = '<p class="muted">' + esc(msg) + '</p>';
+    return;
+  }
+  document.getElementById('gen-go').addEventListener('click', doGenerate);
+  document.getElementById('gen-q').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') doGenerate();
+  });
   document.getElementById('preview-close').addEventListener('click', closePreview);
   document.getElementById('preview-modal').addEventListener('click', function (e) {
     if (e.target.id === 'preview-modal') closePreview();
