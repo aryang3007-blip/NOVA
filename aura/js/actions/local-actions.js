@@ -307,3 +307,8 @@ export function parseActionIntent(text) {
 
 export const localActions = new LocalActions();
 export default localActions;
+
+// Standalone pages (/games, /models) and the AI engine reach the
+// shared client through this global. main.js imports this module on
+// index, so the global is set there too. Guarded for non-DOM hosts.
+if (typeof window !== 'undefined') window.localActions = localActions;

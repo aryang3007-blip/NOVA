@@ -1005,6 +1005,12 @@ try:
     _u2 = _bridge.dispatch("game_nope", {})
     ok("unknown game action degrades honestly",
        _u2.get("ok") is False and "Unknown game action" in str(_u2.get("message")))
+    _games_js = open(os.path.join(_UI_DIR, "js", "games.js"), encoding="utf-8").read()
+    _m3d_js = open(os.path.join(_UI_DIR, "js", "models3d.js"), encoding="utf-8").read()
+    ok("games page imports + inits the action client (no stuck Loading...)",
+       "actions/local-actions.js" in _games_js and "await actions().init()" in _games_js)
+    ok("models page imports + inits the action client",
+       "actions/local-actions.js" in _m3d_js and "await actions().init()" in _m3d_js)
 except Exception as e:
     ok("bridge games gate", False, "%s: %s" % (type(e).__name__, e))
 

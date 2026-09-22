@@ -1,5 +1,7 @@
 /* AURA Game Studio — gallery frontend. Talks to the backend only through
-   localActions.game* (same gated transport as every other AURA action). */
+   localActions.game* (same gated transport as every other AURA action).
+   Standalone page: imports + inits the client itself. */
+import { localActions } from './actions/local-actions.js';
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -16,8 +18,7 @@ function toast(msg) {
 }
 
 function actions() {
-  if (!window.localActions) throw new Error('localActions unavailable');
-  return window.localActions;
+  return localActions;
 }
 
 function paramField(spec) {
@@ -149,7 +150,8 @@ function loadGames() {
   });
 }
 
-function boot() {
+async function boot() {
+  await actions().init();
   document.getElementById('preview-close').addEventListener('click', closePreview);
   document.getElementById('preview-modal').addEventListener('click', function (e) {
     if (e.target.id === 'preview-modal') closePreview();

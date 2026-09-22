@@ -1,7 +1,9 @@
 /* AURA 3D Models — search/create + three.js viewer.
    Talks to the backend only through localActions.model3d* (same gated
    transport as every other AURA action). three.js + GLTFLoader are the
-   vendored offline copies, loaded lazily on first view. */
+   vendored offline copies, loaded lazily on first view.
+   Standalone page: imports + inits the client itself. */
+import { localActions } from './actions/local-actions.js';
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -18,8 +20,7 @@ function toast(msg) {
 }
 
 function actions() {
-  if (!window.localActions) throw new Error('localActions unavailable');
-  return window.localActions;
+  return localActions;
 }
 
 function fmtBytes(n) {
@@ -333,7 +334,8 @@ function closeViewer() {
 
 /* ── boot ──────────────────────────────────────────────────────────── */
 
-function boot() {
+async function boot() {
+  await actions().init();
   document.getElementById('go').addEventListener('click', doCreate);
   document.getElementById('find').addEventListener('click', doSearch);
   document.getElementById('q').addEventListener('keydown', function (e) {
