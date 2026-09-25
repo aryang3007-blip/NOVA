@@ -71,5 +71,23 @@ export function shouldFastBoot({ sessionBooted = false, devSkipBoot = false } = 
   return !!(sessionBooted || devSkipBoot);
 }
 
+/**
+ * Pick the messages worth re-rendering into a fresh transcript: the last
+ * `limit` user/assistant turns with string content. Anything else (system
+ * rows, corrupt entries) is skipped — a reload must never crash on old data.
+ * Pure, so the boot path can trust it blind.
+ * @param {Array} messages
+ * @param {number} [limit]
+ * @returns {Array<{role:string, content:string}>}
+ */
+export function selectHistoryTail(messages, limit = 30) {
+  if (!Array.isArray(messages)) return [];
+  const n = Math.max(1, Math.min(220, Math.floor(limit) || 30));
+  return messages
+    .slice(-n)
+    .filter(m => m && (m.role === 'user' || m.role === 'assistant')
+      && typeof m.content === 'string' && m.content.length > 0);
+}
+
 export default { BOOT_FLAG_KEY, CONFIG_KEY, safeSession, safeLocal,
-  readBootFlag, writeBootFlag, readDevSkip, shouldFastBoot };
+  readBootFlag, writeBootFlag, readDevSkip, shouldFastBoot, selectHistoryTail };

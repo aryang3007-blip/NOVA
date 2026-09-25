@@ -10,7 +10,7 @@
 import { bus, EV } from './core/bus.js';
 import { state } from './core/state.js';
 import { config } from './core/config.js';
-import { readBootFlag, writeBootFlag, shouldFastBoot, safeSession } from './boot-flag.js';
+import { readBootFlag, writeBootFlag, shouldFastBoot, safeSession, selectHistoryTail } from './boot-flag.js';
 import { persistenceClient } from './core/persistence-client.js';
 import { plugins } from './core/plugins.js';
 import { AIEngine } from './ai/engine.js';
@@ -439,6 +439,10 @@ class AuraApp {
     bus.emit(EV.READY, {});
     state.set({ booted: true });
     this.syncAll();
+
+    // Reloads open on the persisted history, not a blank panel. Runs on
+    // both paths; the cinematic path still greets afterwards.
+    this.restoreConversation();
 
     // First run with no brain configured → show the setup wizard instead of
     // dropping the user into a chat that can't think.
@@ -3202,6 +3206,27 @@ class AuraApp {
       this._trimNotice = true;
       this.log(`Transcript trimmed to the last ${max} messages (full history kept in memory)`, 'ok');
     }
+  }
+
+  /**
+   * Re-render the persisted conversation tail into a fresh transcript so a
+   * reload opens on the history, not a blank panel. Rendering is DOM-only
+   * (memory is the source of truth), nothing speaks, and any failure leaves
+   * the panel blank instead of crashing boot.
+   * @returns {number} messages rendered
+   */
+  restoreConversation(limit = 30) {
+    let rendered = 0;
+    try {
+      const all = this.memoryManager?.conversation?.all?.() || [];
+      for (const m of selectHistoryTail(all, limit)) {
+        if (m.role === 'user') this.pushUserMessage(m.content);
+        else this.pushAssistantMessage(m.content);
+        rendered++;
+      }
+      if (rendered) this.scrollTranscript();
+    } catch { /* blank panel beats a crashed boot */ }
+    return rendered;
   }
 
   pushUserMessage(text) { this.createMessageEl('user', text); }

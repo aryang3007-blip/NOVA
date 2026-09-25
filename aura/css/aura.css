@@ -310,7 +310,7 @@ body.au-resizing { cursor: grabbing; user-select: none; }
   border: 1px solid var(--panel-brd); background: rgba(255,255,255,.045); font-size: .85rem;
   line-height: 1.45; transition: .18s; }
 .input:focus { outline: none; border-color: rgba(var(--accent-rgb), .5); background: rgba(255,255,255,.06); }
-.input::placeholder { color: var(--text-dim); }
+.input::placeholder { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .round-btn { width: 38px; height: 38px; flex: none; border-radius: 50%; border: 0;
   color: var(--text-dim); background: rgba(255,255,255,.06); font-size: .9rem; display: grid;
   place-items: center; transition: .18s; }

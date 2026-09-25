@@ -1,9 +1,29 @@
 {
- "version": "1.10.1",
- "codename": "Boot Once",
+ "version": "1.10.2",
+ "codename": "Conversation Restored",
  "date": "2026-09-22",
- "assertions": 3916,
+ "assertions": 3925,
  "releases": [
+  {
+   "version": "1.10.2",
+   "codename": "Conversation Restored",
+   "date": "2026-09-22",
+   "headline": "Reloads open on the persisted conversation, not a blank panel; the composer placeholder stays on one line.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**Conversation restores on load** — `enter()` re-renders the last 30 persisted turns, so return visits (which skip the greeting) open on the history instead of an empty CONVERSATION panel. First visits still greet after the history."
+    },
+    {
+     "kind": "fix",
+     "text": "**Composer placeholder ellipsis** — `Message AURA… (/help for commands)` no longer wraps to a clipped second line in narrow panels."
+    },
+    {
+     "kind": "note",
+     "text": "Restore is DOM-only against the memory store (never re-saves, never speaks) and skips corrupt rows — `selectHistoryTail` in `js/boot-flag.js`, +9 asserts (`test-boot-flag` 35)."
+    }
+   ]
+  },
   {
    "version": "1.10.1",
    "codename": "Boot Once",
@@ -749,5 +769,5 @@
    ]
   }
  ],
- "headline": "The boot screen + INITIALIZE gate appear only on the first visit per tab; return visits load straight into the app."
+ "headline": "Reloads open on the persisted conversation, not a blank panel; the composer placeholder stays on one line."
 }

@@ -9,7 +9,7 @@
  *   node tests/test-boot-flag.mjs
  */
 import { BOOT_FLAG_KEY, CONFIG_KEY, readBootFlag, writeBootFlag,
-  readDevSkip, shouldFastBoot } from '../js/boot-flag.js';
+  readDevSkip, shouldFastBoot, selectHistoryTail } from '../js/boot-flag.js';
 
 let P = 0, F = 0;
 const ok = (n, c, d = '') => {
@@ -85,6 +85,25 @@ sec('fast-boot decision matrix');
     shouldFastBoot({ sessionBooted: true, devSkipBoot: true }) === true);
   ok('no args → cinematic (safe default)', shouldFastBoot() === false);
   ok('empty object → cinematic', shouldFastBoot({}) === false);
+}
+
+sec('history-tail selection');
+{
+  const mk = (n, role = 'user') =>
+    Array.from({ length: n }, (_, i) => ({ role: i % 2 ? 'assistant' : role, content: `m${i}`, t: i }));
+  ok('short history passes through', selectHistoryTail(mk(4)).length === 4);
+  ok('tail capped at limit', selectHistoryTail(mk(50), 30).length === 30);
+  ok('tail keeps chronological order',
+    selectHistoryTail(mk(50), 3).map(m => m.content).join(',') === 'm47,m48,m49');
+  ok('default limit is 30', selectHistoryTail(mk(60)).length === 30);
+  ok('system rows skipped',
+    selectHistoryTail([{ role: 'system', content: 'x' }, ...mk(2)]).length === 2);
+  ok('corrupt entries skipped', selectHistoryTail(
+    [null, undefined, 'nope', { role: 'user' }, { role: 'user', content: 42 },
+     { role: 'user', content: '' }, { role: 'user', content: 'ok' }]).length === 1);
+  ok('non-array → []', selectHistoryTail(null).length === 0 && selectHistoryTail('x').length === 0);
+  ok('limit clamped to transcript cap', selectHistoryTail(mk(300), 9999).length === 220);
+  ok('limit 0 → default 30', selectHistoryTail(mk(60), 0).length === 30);
 }
 
 console.log(`\n\x1b[36mPASS ${P}\x1b[0m \x1b[31mFAIL ${F}\x1b[0m`);
