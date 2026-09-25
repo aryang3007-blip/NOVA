@@ -142,7 +142,7 @@ ok('nothing shared → refuses', !off.toScreenPoint(1, 1).ok);
   const a = mkAgent({ surface: 'window' });
   const r = await a.locate('Save');
   ok('locate() refuses with no vision model', !r.ok, r.message?.slice(0, 60));
-  ok('and names the fix', /moondream|image-capable/i.test(r.message || ''));
+  ok('and names the fix', /ollama pull|image-capable/i.test(r.message || ''));
   ollama.installed = saved;
 }
 {

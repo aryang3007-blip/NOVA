@@ -16,7 +16,7 @@ import { bus, EV } from '../core/bus.js';
 import { state } from '../core/state.js';
 import { config } from '../core/config.js';
 import { Memory } from './memory.js';
-import { getProvider, PROVIDERS, ollama } from './providers.js';
+import { getProvider, PROVIDERS, ollama, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
 import { localRespond, chunkText } from './local-core.js';
 import { liveData } from '../realtime/live-data.js';
 import { extractActions, describeResult } from './action-parser.js';
@@ -1236,27 +1236,18 @@ export class AIEngine {
       const p = getProvider(vProviderPref);
       if (p && config.getKey(vProviderPref)) {
         targetProvider = vProviderPref;
-        targetModel = vModelPref || p.defaultModel;
+        targetModel = vModelPref || VISION_DEFAULTS[vProviderPref] || p.defaultModel;
       }
     } else if (vProviderPref === 'auto') {
-      // If current provider is cloud and has key, use it
-      const curP = this.resolvedProvider;
-      if (curP && curP !== 'ollama' && curP !== 'local' && config.getKey(curP)) {
-        targetProvider = curP;
-        targetModel = vModelPref || this.resolvedModel || getProvider(curP)?.defaultModel;
-      }
-      // Chat is running locally but another provider HAS a key — use that.
-      // (Otherwise a screenshot went to a local model even though the user
-      // configured cloud vision, which read as "not sending screenshots to
-      // the API model".)
-      if (!targetProvider) {
-        for (const id of ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']) {
-          if (!config.getKey(id)) continue;
-          targetProvider = id;
-          targetModel = vModelPref || getProvider(id)?.defaultModel;
-          break;
-        }
-      }
+      // Auto = fastest keyed cloud vision (measured bench ms, else static
+      // speed hints). The pinned model is NOT reused here: it belongs to
+      // whatever provider was pinned when it was chosen.
+      const cands = ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']
+        .filter((id) => config.getKey(id))
+        .map((id) => ({ provider: id, model: VISION_DEFAULTS[id] || getProvider(id)?.defaultModel }))
+        .filter((c) => c.model);
+      const win = rankVisionCandidates(cands, config.get('visionBench') || {})[0];
+      if (win) { targetProvider = win.provider; targetModel = win.model; }
     }
 
     if (targetProvider) {

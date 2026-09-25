@@ -1,9 +1,41 @@
 {
- "version": "1.10.2",
- "codename": "Conversation Restored",
- "date": "2026-09-22",
- "assertions": 3925,
+ "version": "1.11.0",
+ "codename": "Chats, Fast Vision, Owned Browser",
+ "date": "2026-09-25",
+ "assertions": 4027,
  "releases": [
+  {
+   "version": "1.11.0",
+   "codename": "Chats, Fast Vision, Owned Browser",
+   "date": "2026-09-25",
+   "headline": "Separate chats with auto-prune, fastest-keyed-vision auto-pick, an ASK-to-ACT bridge, and AURA's own drivable browser window.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**Separate chats** — a new session is a new chat: switcher in the CONVERSATION header (switch/new/delete), per-chat messages under the same store, trivial chats (≤1 exchange, <120 chars) auto-pruned, and a Chats card in /db to open/delete/prune. The legacy `messages` key still mirrors the active chat, so old clients keep working."
+    },
+    {
+     "kind": "feature",
+     "text": "**Fastest-vision auto-pick** — /screen's Vision AI Engine gains AUTO (FASTEST), which benchmarks every keyed provider with a tiny vision probe and pins the winner, plus TEST for a one-shot check of the current backend. Auto mode ranks by measured ms (persisted `visionBench`), else static speed hints; Ollama is never auto-picked, and vision defaults are now vision-capable per provider (Groq/OpenRouter used to get text-only defaults)."
+    },
+    {
+     "kind": "feature",
+     "text": "**ASK → ACT bridge** — action phrasing in ASK (`interpretAction`: shortcuts first, then deterministic verb hints; questions always stay questions) gets a one-click SEND TO ACT handoff, keeping ACT's own arm + confirm. When ACT refuses coordinates on a tab share and the goal is a web goal, it offers OPEN IN AURA BROWSER instead of a dead end."
+    },
+    {
+     "kind": "feature",
+     "text": "**AURA browser v1** — an owned, drivable window (`server/screen_browser.py`, Playwright, optional dep): open/navigate, screenshot, click, type, press, close over `browser_*` bridge actions with a card on /screen (click the screenshot to click the page). Headed first so actions stay visible; looking is free, touching needs the same ARM as desktop control; http(s) only."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +102: `test-chats` 31, `test-vision-pick` 15, `test-ask-act` 23, `test-screen-browser` 33 — all FAIL 0. Also: the stale `moondream` assertion in `test-screen-agent` now matches the intended qwen2.5vl message (112/0), and `test-controls` tracks the new `pipe.browser` flag (43, 35/0)."
+    },
+    {
+     "kind": "note",
+     "text": "Known pre-existing, untouched: `test-task-agent` decline-confirm expects an abort the base code doesn't perform (50/2 at base too), and `test-features` needs `pptx` installed in the environment."
+    }
+   ]
+  },
   {
    "version": "1.10.2",
    "codename": "Conversation Restored",

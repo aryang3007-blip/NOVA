@@ -181,6 +181,28 @@
           <div class="warn">Kill switch — slam the pointer into the <b>top-left corner</b>
             to abort anything running.</div>
         </article>
+        <article class="card glass tall" id="card-browser">
+          <div class="card-h"><h2>AURA browser</h2>
+            <span class="tag" id="browser-state">—</span></div>
+          <p class="muted">AURA's own window — fully drivable even when you share
+            only a tab. Clicking and typing need ARM, like desktop control.</p>
+          <div class="row wrap">
+            <input id="browser-url" class="field" placeholder="example.com or search words" autocomplete="off">
+            <button class="gbtn primary" id="btn-browser-open">OPEN</button>
+          </div>
+          <div class="browser-shot"><img id="browser-img" alt="AURA browser view"></div>
+          <div class="kv"><span>Page</span><b id="browser-page">—</b></div>
+          <div class="row wrap">
+            <input id="browser-type" class="field" placeholder="type into the focused field…" autocomplete="off">
+            <button class="gbtn" id="btn-browser-type">TYPE</button>
+            <button class="gbtn" id="btn-browser-enter" title="Press Enter">⏎</button>
+          </div>
+          <div class="row wrap">
+            <button class="gbtn" id="btn-browser-shot">REFRESH</button>
+            <button class="gbtn ghost" id="btn-browser-close">CLOSE</button>
+          </div>
+          <div class="note" id="browser-status">Checking…</div>
+        </article>
       </div>
     </section>
 
@@ -266,6 +288,8 @@
           </div>
           <div class="row wrap mt-2">
             <button class="gbtn primary" id="btn-fetch-vision-models">FETCH VISION MODELS</button>
+            <button class="gbtn" id="btn-auto-vision" title="Benchmark every keyed provider and pin the fastest">AUTO (FASTEST)</button>
+            <button class="gbtn" id="btn-test-vision" title="Run one vision call on the current backend">TEST</button>
           </div>
           <div class="note" id="vision-model-status">Local Ollama is always kept as a reliable offline fallback.</div>
         </article>

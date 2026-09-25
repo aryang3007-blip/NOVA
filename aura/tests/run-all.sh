@@ -70,7 +70,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-doc-agent test-doc-resilience test-sphere \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
-         test-command-interpreter test-device-voice test-resizers \
+         test-command-interpreter test-chats test-ask-act test-vision-pick test-device-voice test-resizers \
          test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap test-boot-flag; do
   run "$t" node "tests/$t.mjs"
 done
@@ -97,6 +97,7 @@ run test-docgen python3 tests/test-docgen.py
 run test-features python3 tests/test-features.py
 run test-terminal-cli python3 tests/test-terminal-cli.py
 run test-controls python3 tests/test-controls.py
+run test-screen-browser python3 tests/test-screen-browser.py
 run test-osint-scope python3 tests/test-osint-scope.py
 run test-osint-confidence python3 tests/test-osint-confidence.py
 run test-osint-fetch python3 tests/test-osint-fetch.py

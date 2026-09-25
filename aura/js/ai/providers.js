@@ -703,4 +703,60 @@ export async function listVisionModels(providerId, { key, baseUrl } = {}) {
   return p.models || [];
 }
 
+/* ── fastest keyed vision auto-pick ─────────────────────────────────── */
+
+/**
+ * Vision-capable default per cloud provider. This exists because
+ * `defaultModel` is sometimes text-only (Groq's and OpenRouter's are),
+ * which used to send screenshots to models that cannot see.
+ */
+export const VISION_DEFAULTS = {
+  gemini: 'gemini-2.0-flash',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-20241022',
+  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
+  openrouter: 'google/gemini-2.0-flash-001',
+};
+
+/** Static latency hints (lower = faster), used until real bench data exists. */
+const VISION_SPEED_HINTS = [
+  [/flash-lite|ministral|haiku/i, 0],
+  [/flash|gpt-4o-mini|scout/i, 1],
+  [/maverick|sonnet|gpt-4o(?!-mini)|o3|o4/i, 2],
+  [/\bpro\b|opus|\bo1\b/i, 3],
+];
+const VISION_PROVIDER_ORDER = ['gemini', 'openai', 'groq', 'anthropic', 'openrouter'];
+
+function visionHintRank(model) {
+  const m = String(model || '');
+  for (const [rx, r] of VISION_SPEED_HINTS) if (rx.test(m)) return r;
+  return 4;
+}
+
+function visionProviderRank(id) {
+  const i = VISION_PROVIDER_ORDER.indexOf(id);
+  return i === -1 ? 99 : i;
+}
+
+/**
+ * Sort `{provider, model}` candidates fastest-first. Measured bench ms
+ * (`{'provider:model': ms}`, persisted in config `visionBench`) always wins;
+ * unmeasured candidates fall back to static speed hints, then provider
+ * order, then name. Pure — the caller decides who is keyed/eligible.
+ * @param {Array<{provider:string, model:string}>} cands
+ * @param {Record<string, number>} [bench]
+ * @returns {Array<{provider:string, model:string}>}
+ */
+export function rankVisionCandidates(cands, bench = {}) {
+  const msOf = (c) => {
+    const v = bench?.[`${c.provider}:${c.model}`];
+    return typeof v === 'number' && v >= 0 ? v : Infinity;
+  };
+  return (cands || []).slice().sort((a, b) =>
+    (msOf(a) - msOf(b)) ||
+    (visionHintRank(a.model) - visionHintRank(b.model)) ||
+    (visionProviderRank(a.provider) - visionProviderRank(b.provider)) ||
+    String(a.model).localeCompare(String(b.model)));
+}
+
 export default PROVIDERS;

@@ -18,6 +18,11 @@ trafilatura>=1.6
 # on the machine at all.
 pyautogui>=0.9.54
 
+# AURA browser: a dedicated window AURA can drive (open, click, type).
+# Needs the browser binary too: `playwright install chromium` after install.
+# Clicks/typing are gated on the same ARM as desktop automation.
+playwright>=1.40
+
 # Screenshot support on Linux for pyautogui (Windows/macOS need nothing extra).
 # python3-xlib; sys_platform == 'linux'
 

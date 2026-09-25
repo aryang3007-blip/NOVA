@@ -96,6 +96,15 @@
   <div class="msg" id="backupMsg"></div>
 </div>
 
+<div class="card"><h2>Chats (this browser)</h2>
+  <div class="row" style="margin-bottom:8px">
+    <button id="refreshChats">REFRESH</button>
+    <button class="danger" id="pruneChats">PRUNE TRIVIAL</button>
+    <span class="muted" id="chatsMeta"></span>
+  </div>
+  <div id="chats" class="muted">loading…</div>
+</div>
+
 <div class="card"><h2>Vault slots</h2>
   <div id="vault" class="muted">loading…</div>
   <div class="muted" style="margin-top:6px">Keys are encrypted; only existence + preview are shown.
@@ -125,7 +134,35 @@ async function boot() {
   try { TOKEN = (await api("/api/token")).token || ""; } catch {}
   await refreshStatus(); await refreshSchema(); await refreshSettings();
   await refreshBudget(); await refreshUsage(); await refreshVault();
+  try { const m = await import('./js/memory/memory-manager.js');
+    window.__Chats = new m.ConversationMemory(); await window.__Chats.load();
+    await refreshChats();
+  } catch (e) { $('chats').textContent = 'unavailable: ' + (e?.message || e); }
 }
+
+async function refreshChats() {
+  const mem = window.__Chats; if (!mem) return;
+  const list = await mem.sessions();
+  $('chatsMeta').textContent = `${list.length} chat${list.length === 1 ? '' : 's'} · active: ${(list.find(c => c.id === mem.sessionId)?.title) || '—'}`;
+  $('chats').innerHTML = list.map(c =>
+    `<div class="row" style="margin-bottom:6px"><span class="grow"><b>${esc(c.title)}</b> ` +
+    `<span class="muted">${c.count} msgs · ${c.updated ? new Date(c.updated).toLocaleString() : '—'}</span></span>` +
+    (c.id === mem.sessionId ? `<span class="muted">ACTIVE</span>`
+      : `<button data-switch="${c.id}">OPEN</button><button class="danger" data-delchat="${c.id}">DELETE</button>`) +
+    `</div>`).join('') || '<span class="muted">no chats</span>';
+}
+document.addEventListener('click', async (e) => {
+  const sw = e.target.closest('[data-switch]'); const del = e.target.closest('[data-delchat]');
+  const mem = window.__Chats; if (!mem || (!sw && !del)) return;
+  if (sw) { await mem.switchSession(sw.dataset.switch); await refreshChats(); }
+  if (del && confirm('Delete this chat?')) { await mem.deleteSession(del.dataset.delchat); await refreshChats(); }
+});
+$('refreshChats').addEventListener('click', refreshChats);
+$('pruneChats').addEventListener('click', async () => {
+  const n = (await window.__Chats.pruneTrivial()).length;
+  $('chatsMeta').textContent = `pruned ${n} trivial chat${n === 1 ? '' : 's'}`;
+  await refreshChats();
+});
 
 async function refreshStatus() {
   const s = await api("/api/db/status");

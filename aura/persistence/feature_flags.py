@@ -160,6 +160,9 @@ FLAG_DEFS = [
     {"id": "pipe.automation", "kind": "pipeline", "default": True, "protected": False,
      "label": "Desktop automation pipeline",
      "desc": "automation_* actions (cursor, dry-run, run, disarm)."},
+    {"id": "pipe.browser", "kind": "pipeline", "default": True, "protected": False,
+     "label": "AURA browser pipeline",
+     "desc": "browser_* actions (open, shot, click, type, close)."},
     {"id": "pipe.desktop", "kind": "pipeline", "default": True, "protected": False,
      "label": "Desktop action pipeline",
      "desc": "open apps/URLs, search, media, volume, screenshots, windows, "

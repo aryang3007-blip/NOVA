@@ -1204,6 +1204,10 @@ def dispatch(action, params):
         if _feature_off("pipe.automation"):
             return {"ok": False, "disabled": True, "code": "feature_off",
                     "message": "Desktop automation is turned off in Master Controls."}
+    if action.startswith("browser_"):
+        if _feature_off("pipe.browser"):
+            return {"ok": False, "disabled": True, "code": "feature_off",
+                    "message": "AURA browser is turned off in Master Controls."}
     # desktop surface: user-initiated only — shell boot calls (system_info,
     # get_policy, detect_apps) stay available so the app can never brick.
     if action in ("open_app", "open_url", "search", "media", "volume",
@@ -1632,6 +1636,31 @@ def dispatch(action, params):
         if sub == "run":
             return automation.run(p.get("plan") or [], bool(p.get("confirmed")))
         return {"ok": False, "message": f"Unknown automation action '{sub}'."}
+
+    # ── AURA browser (owned, drivable window — see screen_browser.py) ───
+    if action.startswith("browser_"):
+        try:
+            from server import screen_browser as _sb
+        except Exception as e:
+            return {"ok": False, "message": f"browser module unavailable: {e}"}
+        sub = action[len("browser_"):]
+        if sub == "capabilities":
+            return _sb.capabilities()
+        if sub == "open":
+            return _sb.browser_open(p.get("url"))
+        if sub == "navigate":
+            return _sb.browser_navigate(p.get("url"))
+        if sub == "shot":
+            return _sb.browser_shot()
+        if sub == "click":
+            return _sb.browser_click(p.get("x"), p.get("y"))
+        if sub == "type":
+            return _sb.browser_type(p.get("text"))
+        if sub == "press":
+            return _sb.browser_press(p.get("key"))
+        if sub == "close":
+            return _sb.browser_close()
+        return {"ok": False, "message": f"Unknown browser action '{sub}'."}
 
     # ── window management (Win32 enumeration + window control) ───────────
     if action in ("list_windows", "window_list"):

@@ -349,6 +349,17 @@ kbd {
   transition: border-color .3s, box-shadow .4s var(--ease);
 }
 .field:focus { border-color: rgba(79,214,255,.45); box-shadow: 0 0 26px -9px var(--cy); }
+.row > .field { flex: 1; min-width: 0; width: auto; }
+/* AURA browser card */
+.browser-shot { margin-top: 10px; }
+.browser-shot img { width: 100%; display: block; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+  min-height: 90px; cursor: crosshair; }
+.browser-shot img:not([src]) { visibility: hidden; min-height: 0; border: none; margin: 0; }
+/* ASK → ACT / ACT → browser handoff offers */
+.act-offer { margin-top: 10px; padding: 10px 12px; border: 1px dashed rgba(79,214,255,.4);
+  border-radius: 10px; background: rgba(79,214,255,.06); display: flex; gap: 10px;
+  align-items: center; flex-wrap: wrap; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
 .chip {

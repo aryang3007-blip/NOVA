@@ -443,6 +443,7 @@ class AuraApp {
     // Reloads open on the persisted history, not a blank panel. Runs on
     // both paths; the cinematic path still greets afterwards.
     this.restoreConversation();
+    this.syncChatSelector();
 
     // First run with no brain configured → show the setup wizard instead of
     // dropping the user into a chat that can't think.
@@ -956,6 +957,26 @@ class AuraApp {
     $('btn-interrupt').addEventListener('click', () => { this.voice.output.cancel('user'); this.audio.sfx('click'); });
     $('btn-clear').addEventListener('click', () => {
       this.ai.clear(); this.clearTranscript(); this.toast('info', 'Memory cleared.');
+      this.syncChatSelector();
+    });
+    $('sel-chat')?.addEventListener('change', async (e) => {
+      const id = await this.memoryManager.conversation.switchSession(e.target.value);
+      if (id) { this.clearTranscript(); this.restoreConversation(); }
+      this.syncChatSelector();
+    });
+    $('btn-newchat')?.addEventListener('click', async () => {
+      await this.memoryManager.conversation.newSession();
+      this.clearTranscript();
+      this.syncChatSelector();
+      this.toast('info', 'New chat started.');
+    });
+    $('btn-delchat')?.addEventListener('click', async () => {
+      const chats = await this.memoryManager.conversation.sessions();
+      const cur = chats.find(c => c.id === this.memoryManager.conversation.sessionId);
+      if (!confirm(`Delete “${cur?.title || 'this chat'}” (${cur?.count || 0} messages)?`)) return;
+      await this.memoryManager.conversation.deleteSession(this.memoryManager.conversation.sessionId);
+      this.clearTranscript(); this.restoreConversation();
+      this.syncChatSelector();
     });
     $('btn-export').addEventListener('click', () => plugins.run('/export').then(r => r.output && this.toast('success', r.output)));
 
@@ -3229,7 +3250,28 @@ class AuraApp {
     return rendered;
   }
 
-  pushUserMessage(text) { this.createMessageEl('user', text); }
+  /** Rebuild the chat switcher from the session index. Never throws. */
+  async syncChatSelector() {
+    try {
+      const sel = $('sel-chat');
+      if (!sel) return;
+      const conv = this.memoryManager?.conversation;
+      const chats = (await conv?.sessions?.()) || [];
+      const active = conv?.sessionId;
+      sel.innerHTML = chats.map(c =>
+        `<option value="${c.id}">${c.title.replace(/[<>&"]/g, m => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[m]))} (${c.count})</option>`
+      ).join('') || '<option value="">New chat</option>';
+      if (active) sel.value = active;
+    } catch { /* selector stays stale rather than breaking boot */ }
+  }
+
+  pushUserMessage(text) {
+    this.createMessageEl('user', text);
+    // Titles form from the first exchange — refresh the switcher while young.
+    try {
+      if ((this.memoryManager?.conversation?.messages.length || 0) <= 4) this.syncChatSelector();
+    } catch {}
+  }
   pushAssistantMessage(text) { this.createMessageEl('assistant', text); this.setCaption(text.slice(0, 190)); }
   pushSystemMessage(text) { this.createMessageEl('system', text); }
   clearTranscript() { $('transcript').innerHTML = ''; this.setCaption(''); }

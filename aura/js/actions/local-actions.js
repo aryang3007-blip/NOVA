@@ -160,6 +160,16 @@ export class LocalActions {
   automationDryRun(plan) { return this.run('automation_dry_run', { plan }); }
   automationRun(plan, confirmed = false) { return this.run('automation_run', { plan, confirmed }); }
 
+  /* ── AURA browser: the owned, drivable window ───────────────────────── */
+  browserCapabilities() { return this.run('browser_capabilities', {}); }
+  browserOpen(url) { return this.run('browser_open', { url }); }
+  browserNavigate(url) { return this.run('browser_navigate', { url }); }
+  browserShot() { return this.run('browser_shot', {}); }
+  browserClick(x, y) { return this.run('browser_click', { x, y }); }
+  browserType(text) { return this.run('browser_type', { text }); }
+  browserPress(key) { return this.run('browser_press', { key }); }
+  browserClose() { return this.run('browser_close', {}); }
+
   /* ── desktop overlay: AURA's real reticle, drawn on the actual screen ─── */
   overlayStatus() { return this.run('overlay_status', {}); }
   overlayShow(x, y, opts = {}) { return this.run('overlay_show', { x, y, ...opts }); }

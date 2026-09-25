@@ -247,6 +247,10 @@ body.ar-passthrough #ar-video-bg { display: block; }
 .mini-btn:hover { color: var(--accent); background: rgba(255,255,255,.08); }
 .mini-btn.accent { color: var(--accent); }
 .mini-btn.on { color: var(--danger); border-color: var(--danger); }
+.chat-sel { max-width: 150px; height: 26px; border: 1px solid var(--panel-brd);
+  border-radius: 7px; background: rgba(255,255,255,.05); color: var(--text);
+  font-size: .68rem; padding: 0 .3rem; text-overflow: ellipsis; }
+.chat-sel:focus { outline: none; border-color: rgba(var(--accent-rgb), .5); }
 .panel-note { padding: .7rem .9rem; font-size: .66rem; color: var(--text-dim); line-height: 1.55;
   border-top: 1px solid var(--panel-brd); }
 .panel-sub { padding: .5rem .9rem .3rem; font-size: .54rem; letter-spacing: .2em; color: var(--text-dim);

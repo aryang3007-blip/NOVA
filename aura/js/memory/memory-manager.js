@@ -37,14 +37,27 @@ export class ConversationMemory {
      * `edited` records a manual change made from the Memory Center.
      */
     this.messages = [];
-    this.sessionId = `s_${Date.now().toString(36)}`;
+    this.sessionId = ConversationMemory.newId();
     this._loaded = false;
+    /* Multi-chat index, same storage namespace: 'messages' stays the ACTIVE
+       chat (backward compatible); 'chats-index' + 'chat:<id>' hold the rest.
+       null until load() so pre-load callers get a clean empty index. */
+    this._chats = null;
   }
 
   async load() {
-    if (!this.persist) { this._loaded = true; return false; }
+    if (!this.persist) { this._loaded = true; this._chats = { activeId: this.sessionId, chats: {} }; return false; }
     const d = await this.storage.get('messages');
     if (Array.isArray(d)) this.messages = d;
+    const idx = await this.storage.get('chats-index');
+    this._chats = (idx && typeof idx === 'object' && idx.chats) ? idx : { activeId: null, chats: {} };
+    // Adopt pre-session history (or a fresh boot) as the active chat.
+    if (!this._chats.activeId || !this._chats.chats[this._chats.activeId]) {
+      this._chats.activeId = this.sessionId;
+    } else {
+      this.sessionId = this._chats.activeId;
+    }
+    this._touchIndex();
     this._loaded = true;
     return this.messages.length > 0;
   }
@@ -60,6 +73,7 @@ export class ConversationMemory {
     const m = { role, content: String(content), t: Date.now() };
     this.messages.push(m);
     this._save();
+    this._touchIndex();
     return m;
   }
   addUser(c) { return this.add('user', c); }
@@ -100,10 +114,154 @@ export class ConversationMemory {
   }
 
   async clear() {
+    // Nuclear by design ("Clear memory"): every chat, not just the active one.
+    const ids = Object.keys((this._chats && this._chats.chats) || {});
     this.messages = [];
-    this.sessionId = `s_${Date.now().toString(36)}`;
+    this.sessionId = ConversationMemory.newId();
+    this._chats = { activeId: this.sessionId, chats: {} };
     await this.storage.remove('messages');
+    for (const id of ids) await this.storage.remove('chat:' + id);
+    await this._saveIndex();
     return true;
+  }
+
+  /* ── chat sessions (new session = new chat) ───────────────────────── */
+
+  /** Unique session id: ms time + random tail (no same-ms collisions). */
+  static newId() {
+    return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  /** A chat that was never a conversation: ≤1 exchange and < 120 chars. */
+  static isTrivial(messages) {
+    const ms = Array.isArray(messages) ? messages : [];
+    if (ms.length > 2) return false;
+    return ms.reduce((n, m) => n + String(m?.content || '').length, 0) < 120;
+  }
+
+  /** Auto-title from the first thing the user said. */
+  static titleFor(messages) {
+    const first = (Array.isArray(messages) ? messages : []).find(m => m?.role === 'user' && m.content);
+    const t = String(first?.content || '').replace(/\s+/g, ' ').trim();
+    return t ? (t.length > 42 ? t.slice(0, 42) + '…' : t) : 'New chat';
+  }
+
+  _ensureIndex() {
+    if (!this._chats) this._chats = { activeId: this.sessionId, chats: {} };
+    if (!this._chats.activeId) this._chats.activeId = this.sessionId;
+    return this._chats;
+  }
+
+  _touchIndex() {
+    const idx = this._ensureIndex();
+    const id = this.sessionId;
+    const prev = idx.chats[id] || {};
+    idx.chats[id] = {
+      id,
+      title: prev.pinnedTitle || ConversationMemory.titleFor(this.messages),
+      pinnedTitle: prev.pinnedTitle || '',
+      updated: Date.now(),
+      count: this.messages.length,
+      preview: String(this.messages[this.messages.length - 1]?.content || '').slice(0, 80),
+    };
+    idx.activeId = id;
+    this._saveIndex();
+  }
+
+  async _saveIndex() {
+    if (!this.persist) return false;
+    return this.storage.set('chats-index', this._ensureIndex());
+  }
+
+  async _archiveCurrent() {
+    if (!this.persist || !this.messages.length) return false;
+    return this.storage.set('chat:' + this.sessionId, this.messages.slice(-160));
+  }
+
+  /** All chats, newest first. The active chat is always included. */
+  async sessions() {
+    const idx = this._ensureIndex();
+    this._touchIndex();
+    return Object.values(idx.chats).sort((a, b) => b.updated - a.updated);
+  }
+
+  /** Start a new chat. A trivial outgoing chat is deleted, not archived. */
+  async newSession() {
+    if (this.messages.length && !ConversationMemory.isTrivial(this.messages)) {
+      await this._archiveCurrent();
+    } else if (this.persist) {
+      await this.storage.remove('chat:' + this.sessionId);
+    }
+    const idx = this._ensureIndex();
+    if (!this.messages.length || ConversationMemory.isTrivial(this.messages)) {
+      delete idx.chats[this.sessionId];
+    }
+    this.messages = [];
+    this.sessionId = ConversationMemory.newId();
+    this._touchIndex();
+    await this._save();
+    return this.sessionId;
+  }
+
+  /** Switch to another chat, archiving the current one first. */
+  async switchSession(id) {
+    id = String(id || '');
+    const idx = this._ensureIndex();
+    if (!id || id === this.sessionId) return this.sessionId;
+    if (!idx.chats[id]) return null;
+    if (this.messages.length) await this._archiveCurrent();
+    const archived = this.persist ? await this.storage.get('chat:' + id) : null;
+    this.messages = Array.isArray(archived) ? archived : [];
+    this.sessionId = id;
+    this._touchIndex();
+    await this._save();
+    return id;
+  }
+
+  async deleteSession(id) {
+    id = String(id || '');
+    const idx = this._ensureIndex();
+    if (!idx.chats[id]) return false;
+    delete idx.chats[id];
+    if (this.persist) await this.storage.remove('chat:' + id);
+    if (id === this.sessionId) {
+      this.messages = [];
+      this.sessionId = ConversationMemory.newId();
+      await this._save();
+    }
+    this._touchIndex();
+    return true;
+  }
+
+  async renameSession(id, title) {
+    id = String(id || '');
+    const idx = this._ensureIndex();
+    const c = idx.chats[id];
+    if (!c) return false;
+    c.title = String(title || '').trim().slice(0, 60) || c.title;
+    c.pinnedTitle = c.title;
+    await this._saveIndex();
+    return true;
+  }
+
+  /** Delete every archived trivial chat. The active chat is never touched. */
+  async pruneTrivial() {
+    const idx = this._ensureIndex();
+    const removed = [];
+    for (const id of Object.keys(idx.chats)) {
+      if (id === this.sessionId) continue;
+      const archived = this.persist ? await this.storage.get('chat:' + id) : [];
+      const msgs = Array.isArray(archived) ? archived : [];
+      // Trust the message count when the archive is missing (already gone).
+      if (!msgs.length && (idx.chats[id].count || 0) > 2) continue;
+      if (ConversationMemory.isTrivial(msgs)) {
+        delete idx.chats[id];
+        if (this.persist) await this.storage.remove('chat:' + id);
+        removed.push(id);
+      }
+    }
+    await this._saveIndex();
+    return removed;
   }
 
   stats() {
@@ -113,6 +271,7 @@ export class ConversationMemory {
       assistant: this.messages.filter(m => m.role === 'assistant').length,
       windowTurns: this.maxTurns,
       sessionId: this.sessionId,
+      chats: Object.keys((this._chats && this._chats.chats) || {}).length,
     };
   }
 
