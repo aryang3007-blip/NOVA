@@ -8,6 +8,19 @@
 <title>NOVA · Desktop AI Assistant</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='38' fill='none' stroke='%2322d3ee' stroke-width='7'/><circle cx='50' cy='50' r='15' fill='%2322d3ee'/></svg>">
 <link rel="stylesheet" href="./css/aura.css">
+<script>
+/* Boot-once pre-paint: return visits (same tab session) and Developer Fast
+   Boot never flash the boot screen. ES5 + try/catch so this can never break
+   the page. Keys mirror js/boot-flag.js. Removed by main.js on fast-boot
+   start, or by the failure surface below if modules fail to load. */
+try {
+  var __booted = false, __devSkip = false;
+  try { __booted = sessionStorage.getItem('aura.booted.v1') === '1'; } catch (e0) {}
+  try { __devSkip = (JSON.parse(localStorage.getItem('aura.config.v1') || 'null') || {}).devSkipBoot === true; } catch (e1) {}
+  if (__booted || __devSkip) document.documentElement.classList.add('aura-fastboot');
+} catch (e) {}
+</script>
+<style>.aura-fastboot #boot{display:none}</style>
 </head>
 <body>
 
@@ -1114,6 +1127,8 @@
    so it runs even when the module graph is dead. */
 (function () {
   function show(msg, detail) {
+    // The pre-paint fast-boot class may be hiding the overlay — errors outrank it.
+    document.documentElement.classList.remove('aura-fastboot');
     var log = document.getElementById('boot-log');
     var bar = document.getElementById('boot-fill');
     if (!log) return;

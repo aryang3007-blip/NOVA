@@ -10,6 +10,7 @@
 import { bus, EV } from './core/bus.js';
 import { state } from './core/state.js';
 import { config } from './core/config.js';
+import { readBootFlag, writeBootFlag, shouldFastBoot, safeSession } from './boot-flag.js';
 import { persistenceClient } from './core/persistence-client.js';
 import { plugins } from './core/plugins.js';
 import { AIEngine } from './ai/engine.js';
@@ -132,6 +133,21 @@ class AuraApp {
   /* ══════════════════ BOOT ══════════════════ */
 
   async boot() {
+    // Boot-once: a return visit in this tab session — or the Developer Fast
+    // Boot toggle — skips the theater. Modules still initialise (every page
+    // load is a fresh JS context), but there are no staged delays, no
+    // checklist animation and no click-to-enter gate. The launch .catch()
+    // unhides the overlay if boot actually fails, so the failure surface
+    // never goes blind.
+    this.fastBoot = shouldFastBoot({
+      sessionBooted: readBootFlag(safeSession()),
+      devSkipBoot: !!config.get('devSkipBoot'),
+    });
+    if (this.fastBoot) {
+      document.documentElement.classList.remove('aura-fastboot');
+      $('boot').style.display = 'none';
+      $('app').hidden = false;
+    }
     this.log('AURA kernel starting…', 'info');
     this.applyTheme(config.get('theme'));
     this.applyReduceMotion(config.get('reduceMotion'));
@@ -389,18 +405,18 @@ class AuraApp {
     this._bootKey = (e) => { if (e.key === 'Enter') { e.preventDefault(); this.enter(); } };
     window.addEventListener('keydown', this._bootKey);
 
-    // ── Developer fast boot: skip the click-to-enter gate ───────────────
-    // When devSkipBoot is enabled the boot sequence still runs in full
-    // (so all modules initialise), but the operator confirmation gate is
-    // bypassed automatically. Audio init is skipped — no user gesture means
-    // no autoplay policy issue during dev work. Set in Settings → Developer.
-    if (config.get('devSkipBoot')) {
-      setTimeout(() => this.enter(true), 80);
+    // ── Fast path: no click-to-enter gate, no greeting, no jingle ───────
+    // Return visits (and devSkipBoot) enter silently; audio unlocks lazily
+    // on the first real gesture instead (see enter()).
+    if (this.fastBoot) {
+      this.enter(true, { silent: true });
+      return;
     }
   }
 
-  async enter(devMode = false) {
+  async enter(devMode = false, opts = {}) {
     window.removeEventListener('keydown', this._bootKey);
+    writeBootFlag(safeSession());
     $('boot').classList.add('done');
     setTimeout(() => { $('boot').style.display = 'none'; }, devMode ? 0 : 700);
     $('app').hidden = false;
@@ -411,6 +427,13 @@ class AuraApp {
       await this.audio.init();
       this.audio.sfx('boot');
       this.audio.sync();
+    } else if (!this._audioUnlockArmed) {
+      // No gesture on this path, so unlock audio on the first real one —
+      // return visits must not lose all sound.
+      this._audioUnlockArmed = true;
+      const unlock = () => { this.audio.init(); this.audio.sync(); };
+      window.addEventListener('pointerdown', unlock, { once: true });
+      window.addEventListener('keydown', unlock, { once: true });
     }
 
     bus.emit(EV.READY, {});
@@ -425,11 +448,13 @@ class AuraApp {
       return;   // greet() runs when the wizard closes
     }
 
-    setTimeout(() => this.greet(), 500);
+    // Silent entries (return visits, dev fast boot) skip the greeting —
+    // hearing "Good evening, Commander" on every navigation is the bug.
+    if (!opts.silent) setTimeout(() => this.greet(), 500);
     $('input')?.focus();
   }
 
-  tick() { return new Promise(r => setTimeout(r, 55)); }
+  tick() { return this.fastBoot ? Promise.resolve() : new Promise(r => setTimeout(r, 55)); }
 
   /** HUD clock — real time, updated once a second. */
   _startHudClock() {
@@ -4032,6 +4057,11 @@ window.AURA = app;   // expose for debugging + automated tests
 
 app.boot().catch(err => {
   console.error('[AURA] boot failed', err);
+  // The fast path hides the overlay up front — a real failure must be
+  // visible, with the full log history our log() calls preserved.
+  document.documentElement.classList.remove('aura-fastboot');
+  const overlay = document.getElementById('boot');
+  if (overlay) overlay.style.display = '';
   const ul = document.getElementById('boot-log');
   if (ul) {
     const li = document.createElement('li');

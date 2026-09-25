@@ -1,9 +1,37 @@
 {
- "version": "1.10.0",
- "codename": "Capability Registry",
+ "version": "1.10.1",
+ "codename": "Boot Once",
  "date": "2026-09-22",
- "assertions": 3890,
+ "assertions": 3916,
  "releases": [
+  {
+   "version": "1.10.1",
+   "codename": "Boot Once",
+   "date": "2026-09-22",
+   "headline": "The boot screen + INITIALIZE gate appear only on the first visit per tab; return visits load straight into the app.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**Boot-once** — navigating back to the dashboard no longer replays the boot screen: a session flag (`js/boot-flag.js`) skips the theater on return visits while modules still initialise. First visit keeps the cinematic boot."
+    },
+    {
+     "kind": "fix",
+     "text": "**Developer Fast Boot is real now** — it used to just auto-click INITIALIZE after the full animation; it now takes the same instant path (no delays, no gate, no greeting)."
+    },
+    {
+     "kind": "feature",
+     "text": "**Pre-paint guard** — a head snippet hides the overlay before first paint on fast-path loads, so return visits never flash the boot screen."
+    },
+    {
+     "kind": "note",
+     "text": "**No silent breakage** — audio unlocks lazily on the first click/keypress (autoplay-safe); boot failures unhide the overlay with the full log, so the failure surface never goes blind."
+    },
+    {
+     "kind": "note",
+     "text": "Suite: `test-boot-flag` 26 — all FAIL 0. Counter +26 (flag round-trip, hostile storage, dev-toggle parsing, decision matrix)."
+    }
+   ]
+  },
   {
    "version": "1.10.0",
    "codename": "Capability Registry",
@@ -721,5 +749,5 @@
    ]
   }
  ],
- "headline": "42 tools behind one registry: natural phrasing maps to capabilities — weather, jokes, QR, translate, files, games — no command names needed."
+ "headline": "The boot screen + INITIALIZE gate appear only on the first visit per tab; return visits load straight into the app."
 }
