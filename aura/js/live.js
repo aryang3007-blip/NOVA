@@ -525,7 +525,9 @@ function wireBrowser() {
       say(c.message || 'Playwright is not installed.');
       return c;
     }
-    $('browser-state').textContent = c.open ? (c.headless ? 'OPEN (HEADLESS)' : 'OPEN') : 'CLOSED';
+    const eng = String(c.engine || '').toUpperCase();
+    $('browser-state').textContent = !c.open ? 'CLOSED'
+      : `OPEN (${eng}${c.headless ? ', HEADLESS' : ''})`;
     if (c.open) {
       $('browser-page').textContent = c.title ? `${c.title} — ${c.url}` : (c.url || '—');
       const s = await localActions.browserShot().catch(() => null);

@@ -10,7 +10,7 @@
  */
 import { clamp, defaults, normalizeLayout, valueFromDrag, storedLayout,
          persistLayout, LAYOUT_DEFAULTS, LAYOUT_LIMITS, MIN_WINDOW,
-         initResizers } from '../js/ui/resizers.js';
+         isResizable, initResizers } from '../js/ui/resizers.js';
 import { config } from '../js/core/config.js';
 
 let P = 0, F = 0;
@@ -48,7 +48,8 @@ ok('composer cannot go below floor', valueFromDrag('composerH', 148, 0, 1000) ==
 
 S('normalizeLayout — CORRUPT/STALE STORAGE NEVER WINS');
 const n1 = normalizeLayout({ dockW: 200, panelW: 9999, composerH: 'x', junk: 1 });
-ok('oversized values clamped down', n1.dockW === LAYOUT_LIMITS.dockW[1] && n1.panelW === LAYOUT_LIMITS.panelW[1]);
+ok('oversized panel clamped down', n1.panelW === LAYOUT_LIMITS.panelW[1]);
+ok('locked dock ignores storage, always default', n1.dockW === LAYOUT_DEFAULTS.dockW);
 ok('garbage values fall back to defaults', n1.composerH === LAYOUT_DEFAULTS.composerH);
 ok('unknown keys dropped', !('junk' in n1));
 ok('null storage → defaults', JSON.stringify(normalizeLayout(null)) === JSON.stringify(defaults()));
@@ -67,6 +68,16 @@ config.data.layout = null;
 S('MOBILE THRESHOLD + NON-BROWSER');
 ok('mobile cut-off is 900px', MIN_WINDOW === 900);
 ok('initResizers is a safe no-op outside a browser', initResizers() === null);
+
+S('DOCK LOCK — left nav is fixed, right side still drags');
+ok('dock is not resizable', isResizable('dockW') === false);
+ok('panel is resizable', isResizable('panelW') === true);
+ok('composer is resizable', isResizable('composerH') === true);
+ok('a valid stored dock width is still forced to default',
+   normalizeLayout({ dockW: 90, panelW: 520, composerH: 200 }).dockW === LAYOUT_DEFAULTS.dockW);
+ok('…while panel/composer honour storage',
+   (() => { const n = normalizeLayout({ dockW: 90, panelW: 520, composerH: 200 });
+             return n.panelW === 520 && n.composerH === 200; })());
 
 /* ─────────────────────────────────────────────────────────── */
 console.log(`\n${'─'.repeat(56)}\n  PASS ${P}\tFAIL ${F}`);

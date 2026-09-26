@@ -1,9 +1,33 @@
 {
- "version": "1.11.0",
- "codename": "Chats, Fast Vision, Owned Browser",
- "date": "2026-09-25",
- "assertions": 4027,
+ "version": "1.11.1",
+ "codename": "Chrome First, Dock Locked, Retry Patient",
+ "date": "2026-09-26",
+ "assertions": 4049,
  "releases": [
+  {
+   "version": "1.11.1",
+   "codename": "Chrome First, Dock Locked, Retry Patient",
+   "date": "2026-09-26",
+   "headline": "The AURA browser prefers your installed Chrome, the left nav dock is locked to its default width, and agent planning rides out rate limits instead of aborting.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**System Chrome first** — the AURA browser now launches `channel=\"chrome\"` (your installed Chrome, no big download) before falling back to Playwright's bundled Chromium, headed before headless throughout. The /screen card reports which engine is driving (`OPEN (CHROME)`), and the install hint covers both options. With just `pip install playwright` + Chrome, there is nothing more to download."
+    },
+    {
+     "kind": "fix",
+     "text": "**Left dock locked** — the main-navigation dock stays at its 66px default: no splitter, stored widths ignored on load (a previously-widened dock snaps back), so it can never squeeze or hide panel content again. The right panel stack and composer stay resizable exactly as before."
+    },
+    {
+     "kind": "fix",
+     "text": "**Rate-limit retry in the agent loop** — planning calls now honour 429/quota errors with backoff (the provider's own `retry in Ns` hint, capped at 60s, up to 4 tries) instead of aborting the task; retries never consume step budget, and auth/bad-model errors still fail fast. If the limit outlasts the retries, the message says so and confirms completed steps stand."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +22: `test-screen-browser` 38 (chrome-first fallback order), `test-resizers` 32 (dock lock), `test-task-agent` 63 (retry incl. 429-hint parsing, flaky-stream recovery, fail-fast). The stale decline-confirm case now opts out of trusted-autonomous mode instead of failing — 63/0, behaviour unchanged."
+    }
+   ]
+  },
   {
    "version": "1.11.0",
    "codename": "Chats, Fast Vision, Owned Browser",

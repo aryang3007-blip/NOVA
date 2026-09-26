@@ -1,17 +1,20 @@
 /**
  * AURA :: layout drag-resizers
  * =============================
- * Three live splitters, built on Pointer Events + pointer capture so a drag
+ * Two live splitters, built on Pointer Events + pointer capture so a drag
  * keeps tracking even when the cursor leaves the strip:
  *
- *   • dock      — right edge of the module dock      (--dock-w)
  *   • panels    — left edge of the right panel stack (--panel-w)
  *   • composer  — top edge of the chat composer       (--composer-h)
+ *
+ * The left module dock is DELIBERATELY not resizable: dragging it squeezed
+ * and hid panel content, so it stays locked to its default width (--dock-w).
  *
  * Rules:
  *   • drag to resize (live CSS variable update, no layout thrash)
  *   • double-click a splitter → that dimension snaps back to default
- *   • sizes persist through config.set('layout', …)
+ *   • sizes persist through config.set('layout', …); locked dimensions are
+ *     forced back to default on load (a previously-stored wide dock snaps back)
  *   • everything disabled below MIN_WINDOW px (mobile layout is fixed)
  *
  * Pure helpers are exported so the logic is unit-testable without a browser.
@@ -29,6 +32,13 @@ export const LAYOUT_LIMITS = {
   panelW: [280, 760],
   composerH: [96, 420],
 };
+
+/**
+ * Dimensions the user may drag. dockW is locked: the left nav keeps its
+ * default width so it can never squeeze or hide panel content again.
+ */
+export const RESIZABLE_TARGETS = ['panelW', 'composerH'];
+export function isResizable(key) { return RESIZABLE_TARGETS.includes(key); }
 
 /** Clamp + round a number to its target limits. Pure. */
 export function clamp(v, [min, max]) {
@@ -58,6 +68,8 @@ export function normalizeLayout(raw) {
   const out = defaults();
   const src = raw && typeof raw === 'object' ? raw : {};
   for (const k of Object.keys(LAYOUT_DEFAULTS)) {
+    // Locked dimensions ignore storage entirely — always the default.
+    if (!isResizable(k)) { out[k] = LAYOUT_DEFAULTS[k]; continue; }
     const v = Number(src[k]);
     if (Number.isFinite(v)) out[k] = clamp(v, LAYOUT_LIMITS[k]);
   }
@@ -124,6 +136,9 @@ export function initResizers({ minWindow = MIN_WINDOW } = {}) {
   };
 
   for (const [key, t] of Object.entries(targets)) {
+    // Locked dimensions get the default applied on boot (see below) but no
+    // splitter — there is nothing to drag.
+    if (!isResizable(key)) continue;
     const strip = document.createElement('div');
     strip.className = t.cls;
     strip.dataset.resizeTarget = key;
@@ -192,4 +207,5 @@ export function initResizers({ minWindow = MIN_WINDOW } = {}) {
 }
 
 export default { initResizers, storedLayout, normalizeLayout, valueFromDrag,
-                 defaults, clamp, LAYOUT_DEFAULTS, LAYOUT_LIMITS, MIN_WINDOW };
+                 defaults, clamp, isResizable, LAYOUT_DEFAULTS, LAYOUT_LIMITS,
+                 RESIZABLE_TARGETS, MIN_WINDOW };

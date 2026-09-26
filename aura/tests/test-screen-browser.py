@@ -60,9 +60,12 @@ class _FakeBrowser:
 
 class _FakeChromium:
     fail_headed = False
+    fail_chrome = False
 
-    def launch(self, headless=True):
-        calls.append(("launch", headless))
+    def launch(self, headless=True, channel=None):
+        calls.append(("launch", headless, channel))
+        if channel == "chrome" and _FakeChromium.fail_chrome:
+            raise Exception("Channel 'chrome': browser not found")
         if not headless and _FakeChromium.fail_headed:
             raise Exception("no display for headed mode")
         return _FakeBrowser()
@@ -112,22 +115,39 @@ c = sb.capabilities()
 ok("capabilities available with playwright", c["available"] is True)
 ok("capabilities reports closed", c["open"] is False)
 
-# 2. open normalises a bare domain, tries headed first, returns a shot
+# 2. open normalises a bare domain, tries system Chrome headed first
 reset_calls()
 r = sb.browser_open("example.com")
 ok("open ok", r["ok"] is True, r.get("message"))
 ok("open normalises to https", r["url"] == "https://example.com", r.get("url"))
-ok("headed tried first", ("launch", False) in calls, calls)
+launches = [c for c in calls if c[0] == "launch"]
+ok("system Chrome headed tried first", launches[:1] == [("launch", False, "chrome")], launches)
+ok("engine reported as chrome", r.get("engine") == "chrome", r.get("engine"))
 ok("open returns a jpeg data url",
    str(r.get("image", "")).startswith("data:image/jpeg;base64,"))
 
-# 3. headed failure falls back to headless
+# 3. no system Chrome → bundled Chromium headed
+sb.browser_close()
+_FakeChromium.fail_chrome = True
+reset_calls()
+r = sb.browser_open("example.org")
+launches = [c for c in calls if c[0] == "launch"]
+ok("chromium fallback open ok", r["ok"] is True, r.get("message"))
+ok("bundled chromium tried after chrome", ("launch", False, None) in launches, launches)
+ok("engine reported as chromium", r.get("engine") == "chromium", r.get("engine"))
+_FakeChromium.fail_chrome = False
+
+# 3b. no display → headless (Chrome channel still first)
 sb.browser_close()
 _FakeChromium.fail_headed = True
 reset_calls()
-r = sb.browser_open("example.org")
-ok("fallback open ok", r["ok"] is True, r.get("message"))
-ok("headless fallback launched", ("launch", True) in calls, calls)
+r = sb.browser_open("example.net")
+launches = [c for c in calls if c[0] == "launch"]
+ok("headless fallback open ok", r["ok"] is True, r.get("message"))
+ok("headless chrome tried before headless chromium",
+   launches[2:] == [("launch", True, "chrome")], launches)
+ok("capabilities report headless + engine",
+   sb.capabilities()["headless"] is True and sb.capabilities()["engine"] == "chrome")
 _FakeChromium.fail_headed = False
 
 # 4. bare words become a search

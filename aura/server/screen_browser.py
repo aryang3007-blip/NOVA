@@ -9,8 +9,9 @@ own browser window is fully drivable.
 Safety model (mirrors automation.py, lighter — clicks cannot escape the
 browser window):
 
-  1. HEADED FIRST. The window opens on the user's screen so everything AURA
-     does is visible. Headless is only the fallback when no display exists.
+  1. SYSTEM CHROME FIRST, HEADED FIRST. Tries the user's installed Chrome
+     (`channel="chrome"` — no big download), then Playwright's bundled
+     Chromium; headed before headless so everything AURA does stays visible.
   2. LOOKING IS FREE (open/navigate/shot/status/close). TOUCHING
      (click/type/press) requires automation to be armed — the same arm, the
      same kill-switch story as desktop control.
@@ -52,12 +53,13 @@ PRESS_ALLOW = {"enter", "tab", "escape", "backspace", "delete",
 
 _lock = threading.Lock()
 _state = {"pw": None, "browser": None, "page": None, "headless": None,
-          "url": "", "title": "", "opened_at": 0}
+          "engine": None, "url": "", "title": "", "opened_at": 0}
 
 
 def _install_msg():
-    msg = ("The AURA browser needs Playwright: "
-           "`pip install playwright` then `playwright install chromium`.")
+    msg = ("The AURA browser needs Playwright: `pip install playwright`, then "
+           "either use your installed Chrome (nothing more to download) "
+           "or run `playwright install chromium`.")
     if _IMPORT_ERROR:
         msg += f"  ({_IMPORT_ERROR})"
     return msg
@@ -94,9 +96,10 @@ def _check_page():
 
 def _launch_error_hint(err):
     s = str(err)
-    if "Executable doesn't exist" in s or "playwright install" in s:
-        return ("Playwright is installed but its browser is not. Run: "
-                "`playwright install chromium`.")
+    if "Executable doesn't exist" in s or "playwright install" in s \
+            or "BrowserNotFound" in s or "Channel" in s:
+        return ("Neither system Chrome nor Playwright's Chromium could start. "
+                "Install Google Chrome, or run: `playwright install chromium`.")
     return f"{type(err).__name__}: {err}"
 
 
@@ -113,6 +116,7 @@ def capabilities():
         "title": _state["title"],
         "viewport": dict(VIEWPORT),
         "headless": _state["headless"],
+        "engine": _state["engine"],      # 'chrome' | 'chromium' | None
     }
 
 
@@ -135,10 +139,13 @@ def normalise_url(raw):
     return "https://" + u, None
 
 
-def _launch(headless):
+def _launch(headless, channel=None):
     pw = sync_playwright().start()
     try:
-        browser = pw.chromium.launch(headless=headless)
+        kwargs = {"headless": headless}
+        if channel:
+            kwargs["channel"] = channel    # e.g. system Chrome, no download
+        browser = pw.chromium.launch(**kwargs)
         page = browser.new_page(viewport=dict(VIEWPORT))
     except Exception:
         try:
@@ -169,6 +176,7 @@ def _shot_locked():
         "height": VIEWPORT["height"],
         "url": _state["url"],
         "title": _state["title"],
+        "engine": _state["engine"],
     }
 
 
@@ -183,21 +191,29 @@ def browser_open(url):
     with _lock:
         try:
             if _state["page"] is None:
-                # Headed first so the user SEES what AURA does; headless only
-                # when there is no display to show it on.
-                try:
-                    pw, browser, page = _launch(headless=False)
-                    _state["headless"] = False
-                except Exception:
-                    pw, browser, page = _launch(headless=True)
-                    _state["headless"] = True
+                # System Chrome first (no download needed), bundled Chromium
+                # next; headed before headless so the user SEES what AURA does.
+                last_err = None
+                for headless, channel in ((False, "chrome"), (False, None),
+                                          (True, "chrome"), (True, None)):
+                    try:
+                        pw, browser, page = _launch(headless, channel)
+                    except Exception as e:
+                        last_err = e
+                        continue
+                    _state["headless"] = headless
+                    _state["engine"] = "chrome" if channel else "chromium"
+                    break
+                else:
+                    raise last_err
                 _state.update(pw=pw, browser=browser, page=page,
                               opened_at=time.time())
             _goto_locked(target)
         except Exception as e:
             return {"ok": False, "message": _launch_error_hint(e)}
         out = _shot_locked()
-        out["message"] = f"Browser open: {_state['title'] or _state['url']}"
+        out["message"] = (f"Browser open ({_state['engine']}): "
+                          f"{_state['title'] or _state['url']}")
         return out
 
 
@@ -302,7 +318,7 @@ def browser_close():
             except Exception:
                 pass
         _state.update(pw=None, browser=None, page=None, headless=None,
-                      url="", title="", opened_at=0)
+                      engine=None, url="", title="", opened_at=0)
     if not _HAS_PW:
         return {"ok": False, "available": False, "message": _install_msg()}
     return {"ok": True, "open": False,
