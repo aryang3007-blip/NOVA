@@ -46,6 +46,7 @@
 import { getProvider, ollama, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
 import { bus, EV } from '../core/bus.js';
 import { config } from '../core/config.js';
+import { buildChain, runChain } from './failover.js';
 
 /**
  * Small image→text / OCR-capable models, cheapest first. Matched against the
@@ -232,17 +233,31 @@ export class ScreenAgent {
     const t0 = Date.now();
     let out = '';
     if (backend) {
-      try {
-        for await (const d of backend.p.stream({
-          messages: [{ role: 'user', content: prompt }],
-          model: backend.model, key: backend.key, images: [image], temperature,
-        })) out += d;
-      } catch (err) {
-        trace?.fail(stageLabel, String(err?.message || err));
-        return { ok: false, message: `${stageLabel} failed via ${backend.id}: ${err?.message || err}` };
+      // The failover box: Tier 1 is the pick above; a 503 skips INSTANTLY to
+      // the smart chain (vision-capable only — a text model never sees the
+      // screenshot), Tier 3 returns to the original key's latest image
+      // model, and the offline model rides dead last when one was offered.
+      const cfg = this.config || config;
+      const chain = buildChain({ provider: backend.id, model: backend.model,
+                                 images: true, localModel: localPick || '', cfg });
+      const res = await runChain(chain, {
+        call: (t, signal) => {
+          const tp = getProvider(t.provider);
+          const tkey = tp.needsKey ? cfg.getKey(tp.id) : undefined;
+          return tp.stream({
+            messages: [{ role: 'user', content: prompt }],
+            model: t.model, key: tkey, images: [image], temperature, signal,
+          });
+        },
+        trace, label: backend.id,
+      });
+      if (!res.ok) {
+        trace?.fail(stageLabel, res.message);
+        return { ok: false, message: `${stageLabel} failed: ${res.message}` };
       }
-      return { ok: true, text: out.trim(), model: `${backend.id}:${backend.model}`,
-               ms: Date.now() - t0, via: 'cloud' };
+      return { ok: true, text: res.text, model: `${res.provider}:${res.model}`,
+               ms: Date.now() - t0, via: res.provider === 'ollama' ? 'local' : 'cloud',
+               tier: res.tier };
     }
     if (!localPick) {
       return { ok: false,

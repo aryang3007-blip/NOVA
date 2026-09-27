@@ -1,0 +1,273 @@
+/**
+ * NOVA :: Overload Failover Box
+ * ------------------------------
+ * The planning and vision paths used to pick ONE provider + ONE model: when
+ * it 503'd (Gemini "high demand" is per-model capacity, not your key), NOVA
+ * gave up — "Planning error: Gemini HTTP 503" — even with a perfectly good
+ * OpenRouter key sitting in Settings. Chat already failed over; this box
+ * gives planning + vision the same treatment, with one extra rule the user
+ * asked for: SPEED. /screen is for quick on-screen work, so overloads fail
+ * over INSTANTLY (no waiting) — timeouts only bound hangs.
+ *
+ * THE CHAIN (3 tiers, user's spec):
+ *   Tier 1 — the configured selection. Always tried first, always.
+ *   Tier 2 — the smart chain: OTHER keyed backends, OpenRouter preferred
+ *            (Claude for vision, Llama for imageless planning text), then
+ *            the rest fastest-first. Image-aware: a text-only model NEVER
+ *            receives screenshots. Recently-overloaded backends sink to the
+ *            end (penalty, not exile — they may have recovered).
+ *   Tier 3 — back to the ORIGINAL key with its latest image-capable model
+ *            (Google retires old models — this tier survives 404s too).
+ *
+ * ERROR SENSE (per failure, not per superstition):
+ *   overload (503-class) → next tier instantly, no sleep, no retry-in-place.
+ *   gone     (404/dead model name) → next tier (per-MODEL failure).
+ *   auth     (401/403/bad key) → skip every other tier on the SAME key,
+ *            continue cross-provider (a bad Gemini key must not block the
+ *            good OpenRouter one).
+ *   quota    (429) → next tier instantly (quota is per-key, so a fresh key
+ *            is the fastest cure). SINGLE-tier chains keep ONE patient
+ *            wait+retry — when there is nowhere to go, waiting beats dying.
+ *   timeout/empty/unusable reply → next tier.
+ *
+ * Nothing here waits except that lone single-tier quota retry. Worst case
+ * is bounded by TIER_TIMEOUT_MS per tier; the explicit-error case — the
+ * 503 the user kept hitting — resolves in milliseconds-to-seconds.
+ *
+ * @module ai/failover
+ */
+
+import { getProvider, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
+import { config } from '../core/config.js';
+
+/** One tier gets this long before the chain moves on (hangs only — explicit
+ *  errors skip instantly without touching the clock). */
+export const TIER_TIMEOUT_MS = 30000;
+
+/** A backend that just overloaded sinks to the end of Tier 2 for this long. */
+export const OVERLOAD_PENALTY_MS = 10 * 60 * 1000;
+
+/** 503-class: hot model, not a broken one. Includes Google's own phrasing. */
+export const OVERLOAD_RX = /\b50[234]\b|overload|unavailable|capacity|server error|try again later|high demand/i;
+/** Dead model name (retired IDs 404). Per-MODEL — the key may be fine. */
+const MODEL_GONE_RX = /\b404\b|not found|unknown model|model name may be wrong/i;
+/** Bad key. Per-KEY — other tiers on the same provider are pointless. */
+const AUTH_RX = /\b401\b|\b403\b|api key|invalid key|unauthenticated|permission denied/i;
+/** Quota. Per-KEY — failing over to a fresh key beats waiting. */
+const QUOTA_RX = /\b429\b|rate.?limited|rate.?limit|quota|too many requests|retry in/i;
+
+/** Cheap text planner for imageless Tier-2 (OpenRouter, user's pick). */
+export const OR_TEXT_MODEL = 'meta-llama/llama-3.3-70b-instruct';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * @param {any} err
+ * @param {boolean} [aborted] our own tier timeout fired
+ * @returns {'overload'|'gone'|'auth'|'quota'|'timeout'|'other'}
+ */
+export function classifyModelError(err, aborted = false) {
+  if (aborted) return 'timeout';
+  const msg = String(err?.message ?? err ?? '');
+  if (OVERLOAD_RX.test(msg)) return 'overload';
+  if (AUTH_RX.test(msg)) return 'auth';
+  if (MODEL_GONE_RX.test(msg)) return 'gone';
+  if (QUOTA_RX.test(msg)) return 'quota';
+  return 'other';
+}
+
+/**
+ * Build the 3-tier chain. Pure (reads keys/penalties through `cfg`).
+ * @param {object} o
+ * @param {string} o.provider  Tier-1 provider id (the configured selection)
+ * @param {string} o.model     Tier-1 model
+ * @param {boolean} [o.images] screenshots ride along → text-only models excluded
+ * @param {string} [o.localModel] offline Ollama fallback, appended dead last
+ * @param {object} [o.cfg]     config seam (default: live config)
+ * @returns {Array<{provider:string, model:string, tier:number, key:string|undefined}>}
+ */
+export function buildChain({ provider, model, images = false, localModel = '', cfg = config } = {}) {
+  const P = provider, M = model;
+  const chain = [];
+  const seen = new Set();
+  const push = (prov, mod, tier) => {
+    const k = `${prov}:${mod}`;
+    if (!prov || !mod || seen.has(k)) return;
+    seen.add(k);
+    const p = getProvider(prov);
+    chain.push({ provider: prov, model: mod, tier,
+                 key: p?.needsKey ? cfg?.getKey?.(p.id) : undefined });
+  };
+
+  // Tier 1 — the user's selection. Unconditional.
+  push(P, M, 1);
+
+  // Tier 2 — the smart chain: other keyed backends, OpenRouter preferred.
+  const bench = cfg?.get?.('visionBench') || {};
+  const orFirst = [];
+  const rest = [];
+  for (const id of ['openrouter', 'gemini', 'openai', 'groq', 'anthropic']) {
+    if (id === P) continue;
+    const p = getProvider(id);
+    if (!p || p.id === 'ollama') continue;
+    if (p.needsKey && !cfg?.getKey?.(id)) continue;
+    if (!images && id === 'openrouter') {
+      // Imageless planning text: cheap Llama leads OpenRouter's entry…
+      orFirst.push({ provider: id, model: OR_TEXT_MODEL });
+    }
+    const vm = VISION_DEFAULTS[id] || p.defaultModel;
+    if (vm) (id === 'openrouter' ? orFirst : rest).push({ provider: id, model: vm });
+  }
+  // …then the remainder fastest-first (measured bench, else speed hints).
+  const ordered = [...orFirst, ...rankVisionCandidates(rest, bench)];
+  for (const c of ordered) push(c.provider, c.model, 2);
+
+  // Recently-overloaded Tier-2 backends sink (penalty, not exile).
+  applyPenalty(chain, readPenalties(cfg), Date.now());
+
+  // Tier 3 — back to the ORIGINAL key with its latest image-capable model.
+  if (P && P !== 'ollama' && P !== 'local') push(P, VISION_DEFAULTS[P], 3);
+
+  // Tier 4 (optional) — offline Ollama model, dead last.
+  if (localModel) push('ollama', localModel, 4);
+
+  return chain;
+}
+
+/** @returns {Record<string, number>} 'provider:model' → last-overload epoch ms */
+export function readPenalties(cfg = config) {
+  try { return { ...(cfg?.get?.('visionOverload') || {}) }; }
+  catch { return {}; }
+}
+
+/**
+ * Move recently-overloaded Tier-2 entries to the end (stable). Tier 1 (the
+ * user's explicit pick) and Tier 3+ (last resorts) never move. Pure.
+ */
+export function applyPenalty(chain, penalties = {}, now = Date.now()) {
+  const hot = (t) => {
+    const ts = Number(penalties?.[`${t.provider}:${t.model}`]);
+    return Number.isFinite(ts) && (now - ts) < OVERLOAD_PENALTY_MS;
+  };
+  const cool = [], warm = [];
+  for (const t of chain) (t.tier === 2 && hot(t) ? warm : cool).push(t);
+  // Rebuild stable: cool Tier-2s keep order, warm sink past them but stay
+  // ahead of Tier 3+ (still preferred over last resorts).
+  const head = cool.filter((t) => t.tier <= 2);
+  const tail = cool.filter((t) => t.tier > 2);
+  const next = [...head, ...warm, ...tail];
+  chain.length = 0;
+  chain.push(...next);
+  return chain;
+}
+
+/**
+ * Record an overload against a backend (10-minute Tier-2 demotion). Best
+ * effort — persistence must never break generation.
+ */
+export function recordPenalty(tier, cfg = config) {
+  try {
+    const all = readPenalties(cfg);
+    all[`${tier.provider}:${tier.model}`] = Date.now();
+    const cutoff = Date.now() - OVERLOAD_PENALTY_MS;
+    for (const k of Object.keys(all)) if (all[k] < cutoff) delete all[k];
+    cfg?.set?.('visionOverload', all);
+  } catch { /* observability never blocks a run */ }
+}
+
+const SHORT_WHY = {
+  overload: 'overloaded', gone: 'dead model name', auth: 'bad key',
+  quota: 'quota hit', timeout: 'timed out', empty: 'empty reply',
+  unusable: 'unusable reply', other: 'error',
+};
+
+/**
+ * Run the chain. Each tier gets a fresh stream + its own timeout; explicit
+ * errors skip INSTANTLY (no sleeping — speed is the point).
+ *
+ * @param {Array} chain from buildChain()
+ * @param {object} o
+ * @param {Function} o.call async (tier, signal) => async-iterable of deltas
+ * @param {Function} [o.validate] (text) => true when the reply is usable
+ * @param {number} [o.timeoutMs]
+ * @param {object} [o.trace] trace sink ({info,fail})
+ * @param {string} [o.label]
+ * @param {Function} [o.onPenalty] (tier) — default records via live config
+ * @param {Function} [o.sleepFn] seam (single-tier quota retry only)
+ * @returns {Promise<{ok:boolean, text?:string, provider?:string, model?:string,
+ *          tier?:number, ms?:number, tried?:Array, message?:string}>}
+ */
+export async function runChain(chain, { call, validate = null, timeoutMs = TIER_TIMEOUT_MS,
+                                        trace = null, label = 'model', onPenalty = null,
+                                        sleepFn = sleep } = {}) {
+  const tried = [];
+  const tiers = (chain || []).slice();
+  let lastErr = null;
+  let quotaWaited = false;
+  const penalise = onPenalty || ((t) => recordPenalty(t));
+
+  for (let i = 0; i < tiers.length; i++) {
+    const t = tiers[i];
+    if (t.skip) continue;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const t0 = Date.now();
+    let text = '';
+    try {
+      for await (const d of call(t, ctl.signal)) text += d;
+      clearTimeout(timer);
+      if (!text.trim()) {
+        tried.push({ ...t, why: 'empty' });
+        trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'replied empty — next backend…');
+        continue;
+      }
+      if (validate && !validate(text)) {
+        tried.push({ ...t, why: 'unusable' });
+        trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'reply unusable — next backend…');
+        continue;
+      }
+      if (t.tier > 1) {
+        trace?.info?.('Failover', `${label} ran via Tier ${t.tier} ${t.provider}:${t.model} `
+          + `after ${tried.map((x) => `${x.provider} (${SHORT_WHY[x.why] || x.why})`).join(', ')}.`);
+      }
+      return { ok: true, text: text.trim(), provider: t.provider, model: t.model,
+               tier: t.tier, ms: Date.now() - t0, tried };
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      const kind = classifyModelError(err, ctl.signal.aborted);
+      tried.push({ ...t, why: kind });
+      if (kind === 'auth') {
+        // Same key is dead — skip its other tiers, keep cross-provider ones.
+        for (const u of tiers) if (u.provider === t.provider) u.skip = true;
+        trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'key rejected — skipping that provider…');
+        continue;
+      }
+      if (kind === 'overload' || kind === 'gone') penalise(t);
+      // Lone tier + quota: nowhere to go, so ONE patient wait+retry (the old
+      // behaviour, preserved for the only case where waiting can help).
+      const alone = tiers.filter((u) => !u.skip).length <= 1;
+      if (kind === 'quota' && alone && !quotaWaited) {
+        quotaWaited = true;
+        const m = /retry in ([\d.]+)\s*s/i.exec(String(err?.message || ''));
+        const wait = m ? Math.min(Math.ceil(parseFloat(m[1]) * 1000), 60000) : 15000;
+        trace?.info?.(`Tier ${t.tier} (${t.provider})`,
+          `quota hit, no fallback configured — retrying once in ${Math.round(wait / 1000)}s…`);
+        tiers.splice(i + 1, 0, { ...t });
+        await sleepFn(wait);
+        continue;
+      }
+      trace?.info?.(`Tier ${t.tier} (${t.provider})`,
+        `${SHORT_WHY[kind] || 'failed'} — next backend…`);
+    }
+  }
+
+  const path = tried.map((x) => `${x.provider}:${String(x.model).slice(0, 40)} (${SHORT_WHY[x.why] || x.why})`).join(' → ');
+  const tail = String(lastErr?.message || lastErr || '').split('\n')[0].slice(0, 160);
+  return { ok: false, tried,
+           message: `All ${tried.length} backend(s) failed (${path}).${tail ? ` Last: ${tail}` : ''}` };
+}
+
+export default { TIER_TIMEOUT_MS, OVERLOAD_PENALTY_MS, OVERLOAD_RX, OR_TEXT_MODEL,
+                 classifyModelError, buildChain, applyPenalty, readPenalties,
+                 recordPenalty, runChain };

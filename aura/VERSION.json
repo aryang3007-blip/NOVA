@@ -1,9 +1,29 @@
 {
- "version": "1.13.0",
- "codename": "Same Words, Same Result",
+ "version": "1.14.0",
+ "codename": "Never Stuck on One Model",
  "date": "2026-09-27",
- "assertions": 4162,
+ "assertions": 4197,
  "releases": [
+  {
+   "version": "1.14.0",
+   "codename": "Never Stuck on One Model",
+   "date": "2026-09-27",
+   "headline": "Planning and grid reads stop dying on Gemini 503s — a 3-tier failover box fails over instantly, and the retired model IDs are gone from the lists.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**The overload failover box** (`js/ai/failover.js`). Planning and vision used to pick ONE model and die on its first 503 — 'Planning error: Gemini HTTP 503' — while a good OpenRouter key sat unused. Now every run walks 3 tiers: (1) your configured model, always first; (2) the smart chain across your other keys — Claude for grid reads, Llama for imageless planning text, then the rest fastest-first, text-only models never receiving screenshots, recently-overloaded backends demoted for 10 minutes; (3) back to your original key with its latest image-capable model. Overloads skip INSTANTLY (zero waiting — /screen is for quick work); each tier gets a 30s timeout against hangs; empty/unusable replies advance too. Failures route by sense: dead model names advance, bad keys skip their whole provider but continue cross-provider, and quota fails over to a fresh key instead of parking the agent (a lone tier with nowhere to go keeps one patient wait+retry). The trace names who actually ran."
+    },
+    {
+     "kind": "fix",
+     "text": "**Retired model IDs evicted.** Google discontinued the 1.5/2.0 models, but NOVA still defaulted to `gemini-2.0-flash` (a guaranteed 404 for anyone without a custom name set). The Gemini list is now newest-first through `gemini-3.8-flash`, the default is the calm `gemini-2.5-flash`, and OpenRouter's vision default is `anthropic/claude-3.5-sonnet` (vision-capable, stable, the chosen grid fallback)."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +35: `test-failover` 35 (error classification, chain order/dedup/image-awareness, penalty decay, instant 503 skip with zero sleeps, empty/unusable/hung/404/401 handling, honest all-fail message, lone-tier quota retry). 45/45 node suites green; chat/docgen untouched (they already failed over)."
+    }
+   ]
+  },
   {
    "version": "1.13.0",
    "codename": "Same Words, Same Result",

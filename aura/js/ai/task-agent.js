@@ -40,6 +40,7 @@
 
 import { getProvider, PROVIDERS, ollama } from './providers.js';
 import { extractJson, GRID_COLS, GRID_ROWS, overlayGrid } from './screen-agent.js';
+import { buildChain, runChain } from './failover.js';
 import { config } from '../core/config.js';
 import { bus, EV } from '../core/bus.js';
 
@@ -261,12 +262,31 @@ export class TaskAgent {
       : (config.get('visionModel') || config.get('model') || p.defaultModel);
 
     const messages = [{ role: 'system', content: sys }, { role: 'user', content: usr }];
-    // Rate limits ride out transparently (retries don't consume step budget);
-    // anything else throws and fails the step as before.
-    const { raw } = await streamWithRateLimitRetry(
-      () => p.stream({ messages, model, key, images, temperature: 0.1, maxTokens: 512 }),
-      { trace, label: p.label });
-    return { ok: true, raw, provider: p.label, model };
+    // The failover box: Tier 1 is the selection resolved above; overloads
+    // skip INSTANTLY to the smart chain (speed is the point of /screen),
+    // and only a lone tier with nowhere to go waits out quota. An explicitly
+    // pinned local brain never spends cloud money behind the user's back.
+    const pinnedLocal = p.id === 'ollama';
+    const chain = pinnedLocal
+      ? [{ provider: p.id, model, tier: 1, key }]
+      : buildChain({ provider: p.id, model, images: !!(images && images.length) });
+    const res = await runChain(chain, {
+      call: (t, signal) => {
+        const tp = getProvider(t.provider) || p;
+        const tkey = tp.needsKey ? config.getKey(tp.id) : undefined;
+        return tp.stream({ messages, model: t.model, key: tkey, images,
+                           temperature: 0.1, maxTokens: 512, signal });
+      },
+      validate: (text) => normaliseAction(extractJson(text)) !== null,
+      trace, label: p.label,
+    });
+    if (!res.ok) throw new Error(res.message);
+    // A tier-1 success returns exactly what the old code did; a failover
+    // names who actually ran (honest `via`, same as the chat ladder).
+    const ran = getProvider(res.provider);
+    return { ok: true, raw: res.text, provider: ran?.label || res.provider, model: res.model,
+             via: res.tier > 1 ? `tier-${res.tier} ${res.provider}:${res.model}` : undefined,
+             tried: res.tried };
   }
 
   /** Ask the model for exactly ONE next action with fresh screen observation. */

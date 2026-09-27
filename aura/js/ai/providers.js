@@ -245,8 +245,12 @@ export const anthropic = {
 
 export const gemini = {
   id: 'gemini', label: 'Google Gemini', needsKey: true,
-  defaultModel: 'gemini-2.0-flash',
-  models: ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash', 'gemini-1.5-pro'],
+  // Newest-first; 1.5/2.0 IDs are retired by Google (they 404 now). The
+  // DEFAULT stays 2.5-flash on purpose: the 3.x workhorses are faster to
+  // overload, and the default should be the calm one.
+  defaultModel: 'gemini-2.5-flash',
+  models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3-flash',
+           'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.1-pro'],
   docs: 'https://aistudio.google.com/apikey',
   async *stream({ messages, model, key, signal, temperature = 0.7, maxTokens = 1024, images = [] }) {
     const m = model || this.defaultModel;
@@ -711,11 +715,13 @@ export async function listVisionModels(providerId, { key, baseUrl } = {}) {
  * which used to send screenshots to models that cannot see.
  */
 export const VISION_DEFAULTS = {
-  gemini: 'gemini-2.0-flash',
+  gemini: 'gemini-2.5-flash',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-20241022',
   groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
-  openrouter: 'google/gemini-2.0-flash-001',
+  // 2.0-era IDs are retired; Claude Sonnet is vision-capable, stable, and
+  // the user's chosen grid fallback.
+  openrouter: 'anthropic/claude-3.5-sonnet',
 };
 
 /** Static latency hints (lower = faster), used until real bench data exists. */
