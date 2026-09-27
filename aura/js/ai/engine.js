@@ -353,6 +353,14 @@ export class AIEngine {
       if (handled) return;
     }
 
+    // Deterministic document creation: the router already parsed kind/topic/
+    // slides/audience/details — run the SAME docgen executor the semantic
+    // path uses, so the result is identical, minus the LLM's mood.
+    if (decision.route === ROUTE.DOC) {
+      const handled = await this._runDoc(decision.payload, input);
+      if (handled) return;
+    }
+
     if (decision.route === ROUTE.TOOL && this.desktop?.initialized) {
       const handled = await this._runDesktopAction(decision.payload.action, 'router');
       if (handled) return;
@@ -829,6 +837,43 @@ export class AIEngine {
       await this._streamLocalText(`\u26A0 Capability failed: ${e.message}`, { emotion: 'confused' });
       return true;
     }
+  }
+
+  /**
+   * Deterministic DOC route executor (the PPT moodiness fix). Builds the
+   * same generate_document service call the semantic path would, then runs
+   * it through the same executor + narration — so "make a ppt on X" behaves
+   * identically on every turn instead of depending on tool-selection luck.
+   * @returns {Promise<boolean>} handled?
+   */
+  async _runDoc(payload = {}, input = '') {
+    const req = payload?.doc;
+    if (!req?.kind || !req?.topic) return false;
+    const call = {
+      type: 'tool_call', tool: 'generate_document', service: 'docgen',
+      parameters: {
+        kind: req.kind, topic: req.topic,
+        ...(req.slides ? { slides: req.slides } : {}),
+        ...(req.audience ? { audience: req.audience } : {}),
+        ...(req.details ? { details: req.details } : {}),
+      },
+    };
+    bus.emit('ai:semantic-action', { input, call, provider: 'router', model: 'deterministic-doc' });
+    let res;
+    try {
+      res = await this._runNovaService(call, input);
+    } catch (e) {
+      res = { success: false, message: e?.message || 'Document generation failed.' };
+    }
+    try {
+      await this.memoryManager?.episodic?.record(
+        `generate_document: ${String(res?.message || '').slice(0, 140)}`,
+        { why: `deterministic doc route → ${res?.success !== false ? 'completed' : 'failed'}`,
+          source: 'docgen' });
+    } catch { /* observability must never break the action */ }
+    const narr = verifyAndNarrate(call.tool, res);
+    await this._streamLocalText(narr.text, { emotion: narr.ok ? 'confident' : 'confused' });
+    return true;
   }
 
   async _runGameplay() {

@@ -184,8 +184,14 @@
         <article class="card glass tall" id="card-browser">
           <div class="card-h"><h2>AURA browser</h2>
             <span class="tag" id="browser-state">—</span></div>
-          <p class="muted">AURA's own window — fully drivable even when you share
-            only a tab. Clicking and typing need ARM, like desktop control.</p>
+          <p class="muted">NOVA works in its own window or a tab in your Chrome —
+            fully drivable even when you share only a tab. Clicking and typing
+            need ARM, like desktop control.</p>
+          <div class="place-pick" role="radiogroup" aria-label="Where NOVA works">
+            <label title="AURA opens its own headed Chrome window"><input type="radio" name="browser-place" value="window" checked> 🪟 OWN WINDOW</label>
+            <label title="A new tab inside YOUR running Chrome (needs one-time setup)"><input type="radio" name="browser-place" value="tab"> 📑 MY TAB</label>
+            <label class="off" title="Not available — Windows exposes no API for giving NOVA its own virtual desktop"><input type="radio" name="browser-place" value="desktop" disabled> 🖥 OWN DESKTOP</label>
+          </div>
           <div class="row wrap">
             <input id="browser-url" class="field" placeholder="example.com or search words" autocomplete="off">
             <button class="gbtn primary" id="btn-browser-open">OPEN</button>

@@ -518,6 +518,24 @@ function wireBrowser() {
   };
   const say = (t) => { if ($('browser-status')) $('browser-status').textContent = t; };
 
+  // Placement choice (own window / my tab / own desktop-later), persisted.
+  const PLACE_KEY = 'aura.browserPlacement';
+  const placeRadios = [...document.querySelectorAll('input[name="browser-place"]')];
+  try {
+    const saved = localStorage.getItem(PLACE_KEY);
+    if (saved === 'window' || saved === 'tab') {
+      const r = placeRadios.find((x) => x.value === saved);
+      if (r) r.checked = true;
+    }
+  } catch {}
+  const placement = () => placeRadios.find((x) => x.checked)?.value || 'window';
+  placeRadios.forEach((r) => r.addEventListener('change', () => {
+    try { localStorage.setItem(PLACE_KEY, placement()); } catch {}
+    if ($('browser-state')?.textContent.startsWith('OPEN')) {
+      say('Placement applies to the next OPEN — the current session keeps running.');
+    }
+  }));
+
   const refreshState = async () => {
     const c = await localActions.browserCapabilities()
       .catch((e) => ({ ok: false, message: String(e?.message || e) }));
@@ -526,9 +544,10 @@ function wireBrowser() {
       say(c.message || 'Playwright is not installed.');
       return c;
     }
-    const eng = String(c.engine || '').toUpperCase();
+    const eng = String(c.engine || '').toUpperCase().replace('USER-CHROME', 'YOUR CHROME');
+    const plc = String(c.placement || '').toUpperCase();
     $('browser-state').textContent = !c.open ? 'CLOSED'
-      : `OPEN (${eng}${c.headless ? ', HEADLESS' : ''})`;
+      : `OPEN (${eng}${plc ? ` · ${plc}` : ''}${c.headless ? ', HEADLESS' : ''})`;
     if (c.open) {
       $('browser-page').textContent = c.title ? `${c.title} — ${c.url}` : (c.url || '—');
       const s = await localActions.browserShot().catch(() => null);
@@ -543,6 +562,7 @@ function wireBrowser() {
   const guarded = async (fn) => {
     const r = await fn().catch((e) => ({ ok: false, message: String(e?.message || e) }));
     if (r?.needsArm) { toast('warn', 'Arm automation first (Automation → ARM).'); say(r.message); return r; }
+    if (r?.needsSetup) { toast('warn', 'One-time Chrome setup needed — see status below.'); say(r.message); return r; }
     if (!r?.ok) { toast('bad', r?.message || 'Browser action failed.'); say(r?.message || 'Failed.'); return r; }
     paint(r);
     say(r.message || 'Done.');
@@ -553,7 +573,7 @@ function wireBrowser() {
     const url = $('browser-url').value.trim();
     if (!url) return toast('warn', 'Type a URL or search words first.');
     say(`Opening ${url}…`);
-    guarded(() => localActions.browserOpen(url)).then(refreshState);
+    guarded(() => localActions.browserOpen(url, placement())).then(refreshState);
   });
   $('browser-url').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') $('btn-browser-open').click();

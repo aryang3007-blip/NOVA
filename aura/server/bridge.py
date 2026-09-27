@@ -1647,7 +1647,7 @@ def dispatch(action, params):
         if sub == "capabilities":
             return _sb.capabilities()
         if sub == "open":
-            return _sb.browser_open(p.get("url"))
+            return _sb.browser_open(p.get("url"), p.get("placement"))
         if sub == "navigate":
             return _sb.browser_navigate(p.get("url"))
         if sub == "shot":

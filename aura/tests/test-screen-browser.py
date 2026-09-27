@@ -33,6 +33,10 @@ class _FakePage:
         self.url = "about:blank"
         self.mouse = _FakeMouse()
         self.keyboard = _FakeKeyboard()
+        self.viewport_size = {"width": 1366, "height": 768}
+
+    def close(self):
+        calls.append(("page.close",))
 
     def goto(self, url, wait_until=None, timeout=None):
         calls.append(("goto", url))
@@ -49,7 +53,16 @@ class _FakePage:
         return b"\xff\xd8fakejpegbytes"
 
 
+class _FakeContext:
+    def new_page(self):
+        calls.append(("ctx.new_page",))
+        return _FakePage()
+
+
 class _FakeBrowser:
+    def __init__(self):
+        self.contexts = [_FakeContext()]
+
     def new_page(self, viewport=None):
         calls.append(("new_page", tuple(sorted((viewport or {}).items()))))
         return _FakePage()
@@ -61,6 +74,7 @@ class _FakeBrowser:
 class _FakeChromium:
     fail_headed = False
     fail_chrome = False
+    fail_cdp = False
 
     def launch(self, headless=True, channel=None):
         calls.append(("launch", headless, channel))
@@ -68,6 +82,12 @@ class _FakeChromium:
             raise Exception("Channel 'chrome': browser not found")
         if not headless and _FakeChromium.fail_headed:
             raise Exception("no display for headed mode")
+        return _FakeBrowser()
+
+    def connect_over_cdp(self, url):
+        calls.append(("connect_cdp", url))
+        if _FakeChromium.fail_cdp:
+            raise Exception("connect: connection refused")
         return _FakeBrowser()
 
 
@@ -223,6 +243,63 @@ u, e = sb.normalise_url("javascript:alert(1)")
 ok("javascript: not a url", (u or "").startswith("https://duckduckgo.com"), u)
 u, e = sb.normalise_url("")
 ok("empty refused", u is None and bool(e))
+
+# 13. placement validation (pure — no playwright needed)
+r = sb.browser_open("example.com", "desktop")
+ok("desktop placement refused honestly",
+   r["ok"] is False and "no API" in r["message"], r.get("message"))
+r = sb.browser_open("example.com", "spaceship")
+ok("unknown placement refused",
+   r["ok"] is False and "Unknown browser placement" in r["message"],
+   r.get("message"))
+
+# 14. tab mode: attach to the user's Chrome, open a NEW tab there
+sb.browser_close()
+reset_calls()
+r = sb.browser_open("example.com", "tab")
+ok("tab open ok", r["ok"] is True, r.get("message"))
+ok("tab attaches over CDP", ("connect_cdp", sb.CDP_URL) in calls, calls)
+ok("tab opens a new page in the user context", ("ctx.new_page",) in calls, calls)
+ok("no owned window launched for tab mode",
+   not [c for c in calls if c[0] == "launch"], calls)
+ok("tab engine + placement reported",
+   r.get("engine") == "user-chrome" and r.get("placement") == "tab",
+   (r.get("engine"), r.get("placement")))
+ok("tab keeps the user's viewport",
+   r.get("width") == 1366 and r.get("height") == 768,
+   (r.get("width"), r.get("height")))
+c = sb.capabilities()
+ok("capabilities report tab placement",
+   c["placement"] == "tab" and c["viewport"] == {"width": 1366, "height": 768},
+   (c["placement"], c["viewport"]))
+
+# 15. tab close closes ONLY nova's tab, never the user's browser
+reset_calls()
+r = sb.browser_close()
+ok("tab close ok",
+   r["ok"] is True and "left running" in r["message"], r.get("message"))
+ok("nova's tab closed", ("page.close",) in calls, calls)
+ok("user browser NOT closed", ("browser.close",) not in calls, calls)
+ok("placement cleared", sb.capabilities()["placement"] is None)
+
+# 16. Chrome without the debug port → setup instructions, not a crash
+_FakeChromium.fail_cdp = True
+r = sb.browser_open("example.com", "tab")
+ok("cdp failure is honest",
+   r["ok"] is False and r.get("needsSetup") is True
+   and "remote-debugging-port" in r["message"], r.get("message"))
+_FakeChromium.fail_cdp = False
+
+# 17. default stays window; switching placement reopens cleanly
+r = sb.browser_open("example.com")
+ok("default placement is window", r.get("placement") == "window", r.get("placement"))
+reset_calls()
+r = sb.browser_open("example.com", "tab")
+ok("switch to tab reopens",
+   r["ok"] is True and ("connect_cdp", sb.CDP_URL) in calls, r.get("message"))
+ok("old window released on switch", ("browser.close",) in calls, calls)
+sb.browser_close()
+ok("closed after switch", sb.capabilities()["open"] is False)
 
 print(f"test-screen-browser: {len(P)} passed, {len(F)} failed")
 sys.exit(1 if F else 0)

@@ -12,6 +12,8 @@
  *   2b. MODEL3D      — 3D model creation ("create a model of…")
  *   2c. GAMEPLAY     — generic play-a-game requests ("i wanna play")
  *   3. TOOL/ACTION   — desktop actions: launch app, volume, screenshot
+ *   3b. DOC         — document creation ("make a ppt on X") — deterministic,
+ *                     so the PPT generator never depends on the LLM's mood
  *   4. MATH          — arithmetic, unit conversion  ← BEFORE knowledge
  *   5. LOCAL         — time, memory recall, vision, self-description
  *   6. WEB           — weather, news, markets, Wikipedia
@@ -28,9 +30,10 @@ import { intentToAction } from './action-parser.js';
 import { parseLiveIntent } from '../realtime/live-data.js';
 import { detectIntent as detectLocalIntent, evaluateMath } from './local-core.js';
 import { matchGuide } from './guide.js';
+import { detectDocRequest, DOC_QUESTION } from './doc-agent.js';
 
 export const PRIORITY = {
-  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, GAMEPLAY: 2.6, TOOL: 3, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CAPABILITY: 7.5, CONVERSATION: 8,
+  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, GAMEPLAY: 2.6, TOOL: 3, DOC: 3.5, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CAPABILITY: 7.5, CONVERSATION: 8,
 };
 
 export const ROUTE = {
@@ -39,6 +42,7 @@ export const ROUTE = {
   MODEL3D: 'model3d',
   GAMEPLAY: 'gameplay',
   CAPABILITY: 'capability',
+  DOC: 'doc',
 };
 
 /**
@@ -138,6 +142,33 @@ export function checkTool(text, { desktopReady = false } = {}) {
   return {
     route: ROUTE.TOOL, priority: PRIORITY.TOOL, confidence: 0.88,
     reason: `tool:${action.action}`, payload: { action },
+  };
+}
+
+/* ── stage 3b: document creation (the PPT moodiness fix) ───────────────
+ * "make a ppt on X" used to fall through to CONVERSATION and depend on the
+ * LLM's semantic tool-selection — the same request sometimes built the file
+ * and sometimes just chatted. This stage claims explicit creation phrasing
+ * deterministically (zero model calls, identical result every time) and
+ * hands the parsed request to the engine's docgen executor. Paraphrases the
+ * regex misses still fall through to the semantic path as before.
+ *
+ * Questions ABOUT documents must never create one: "how do I make a ppt"
+ * and "what do I put in a presentation" are advice requests (DOC_QUESTION,
+ * shared with doc-agent so the router and the detector veto identically).
+ * can/could/would stay allowed ("can you make a ppt…" is a creation request).
+ */
+
+export function checkDoc(text) {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+  if (IS_QUESTION_ABOUT.test(t) || DOC_QUESTION.test(t)) return null;
+  let req = null;
+  try { req = detectDocRequest(t); } catch { req = null; }
+  if (!req) return null;
+  return {
+    route: ROUTE.DOC, priority: PRIORITY.DOC, confidence: 0.93,
+    reason: `doc:${req.kind}`, payload: { doc: req },
   };
 }
 
@@ -577,6 +608,7 @@ export class IntentRouter {
       { name: 'model3d', priority: PRIORITY.MODEL3D, fn: (t) => checkModel3D(t) },
       { name: 'gameplay', priority: PRIORITY.GAMEPLAY, fn: (t) => checkGameplay(t) },
       { name: 'tool', priority: PRIORITY.TOOL, fn: (t, c) => checkTool(t, c) },
+      { name: 'doc', priority: PRIORITY.DOC, fn: (t) => checkDoc(t) },
       { name: 'math', priority: PRIORITY.MATH, fn: (t) => checkMath(t) },
       { name: 'guide', priority: PRIORITY.GUIDE, fn: (t, c) => checkGuide(t, c) },
       { name: 'local', priority: PRIORITY.LOCAL, fn: (t) => checkLocal(t) },

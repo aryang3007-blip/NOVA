@@ -204,6 +204,18 @@ kbd {
 .pill.on .dot { background: var(--gr); box-shadow: 0 0 10px var(--gr); animation: pulse 2s infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 
+/* browser placement picker — where NOVA works */
+.place-pick { display: flex; gap: 7px; flex-wrap: wrap; margin: 0 0 10px; }
+.place-pick label {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .08em;
+  padding: 6px 11px; border-radius: 999px; color: var(--dim);
+  background: rgba(255,255,255,.05); border: 1px solid var(--edge);
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer;
+}
+.place-pick input { accent-color: var(--cy); margin: 0; }
+.place-pick label:has(input:checked) { color: var(--cy); border-color: rgba(94,234,212,.4); }
+.place-pick label.off { opacity: .45; cursor: not-allowed; }
+
 /* ══════════════ VIEWS ══════════════ */
 .views { flex: 1; min-height: 0; position: relative; }
 .view {

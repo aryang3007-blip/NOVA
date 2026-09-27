@@ -18,6 +18,12 @@ browser window):
   3. ONE browser, ONE page, ONE viewport (1280x800). No popup maze.
   4. http(s) ONLY. No file://, no custom schemes.
   5. SERIALISED. The HTTP server is threaded; a lock guards the page.
+  6. PLACEMENT IS THE USER'S CHOICE. "window" (default) launches a separate
+     headed browser window owned by AURA; "tab" attaches to the user's own
+     running Chrome over CDP and drives a NEW TAB there — closing it never
+     touches the user's other tabs. "desktop" (its own Windows virtual
+     desktop) is NOT offered: Windows exposes no API for it, so the backend
+     refuses it honestly instead of faking it.
 
 playwright is an OPTIONAL dependency. Without it (or without its browser
 binaries) every entry point returns a clear install message — AURA never
@@ -51,9 +57,17 @@ PRESS_ALLOW = {"enter", "tab", "escape", "backspace", "delete",
                "up", "down", "left", "right", "home", "end",
                "pageup", "pagedown"}
 
+CDP_URL = "http://127.0.0.1:9222"   # user's own Chrome, tab mode
+PLACEMENTS = ("window", "tab")
+
+_DESKTOP_REFUSAL = ("A desktop of its own is not available: Windows exposes no API for "
+                    "creating or naming virtual desktops for another program, so NOVA cannot "
+                    "honestly offer it. Use a window or a tab.")
+
 _lock = threading.Lock()
 _state = {"pw": None, "browser": None, "page": None, "headless": None,
-          "engine": None, "url": "", "title": "", "opened_at": 0}
+          "engine": None, "url": "", "title": "", "opened_at": 0,
+          "placement": None, "owned": True, "viewport": dict(VIEWPORT)}
 
 
 def _install_msg():
@@ -114,9 +128,10 @@ def capabilities():
         "open": _state["page"] is not None,
         "url": _state["url"],
         "title": _state["title"],
-        "viewport": dict(VIEWPORT),
+        "viewport": dict(_state.get("viewport") or VIEWPORT),
         "headless": _state["headless"],
-        "engine": _state["engine"],      # 'chrome' | 'chromium' | None
+        "engine": _state["engine"],      # 'chrome' | 'chromium' | 'user-chrome' | None
+        "placement": _state.get("placement"),  # 'window' | 'tab' | None
     }
 
 
@@ -167,21 +182,76 @@ def _goto_locked(target):
         _state["title"] = ""
 
 
+def _vp():
+    """Live viewport: the owned window is fixed 1280x800; an attached user tab
+    keeps whatever size the user's window has (clicks clamp to the truth)."""
+    v = _state.get("viewport") or VIEWPORT
+    return (int(v.get("width") or VIEWPORT["width"]),
+            int(v.get("height") or VIEWPORT["height"]))
+
+
 def _shot_locked():
     img = _state["page"].screenshot(type="jpeg", quality=70)
+    w, h = _vp()
     return {
         "ok": True,
         "image": "data:image/jpeg;base64," + base64.b64encode(img).decode(),
-        "width": VIEWPORT["width"],
-        "height": VIEWPORT["height"],
+        "width": w,
+        "height": h,
         "url": _state["url"],
         "title": _state["title"],
         "engine": _state["engine"],
+        "placement": _state.get("placement"),
     }
 
 
-def browser_open(url):
-    """Open the browser (if needed) and go to a URL. Returns a screenshot."""
+def _cdp_help(err):
+    return ("Tab mode needs your Chrome to allow remote control: quit Chrome, start it once "
+            "with `chrome.exe --remote-debugging-port=9222`, then try again. "
+            f"(Nothing answered at 127.0.0.1:9222 — {type(err).__name__}.)")
+
+
+def _attach_tab_locked():
+    """Attach to the user's running Chrome and open a NEW tab. Raises on
+    failure (caller turns it into the setup instructions)."""
+    pw = sync_playwright().start()
+    try:
+        browser = pw.chromium.connect_over_cdp(CDP_URL)
+        contexts = browser.contexts
+        ctx = contexts[0] if contexts else browser.new_context()
+        page = ctx.new_page()
+        try:
+            vs = page.viewport_size or {}
+            w, h = int(vs.get("width") or 0), int(vs.get("height") or 0)
+        except Exception:
+            w, h = 0, 0
+        if w <= 0 or h <= 0:
+            w, h = VIEWPORT["width"], VIEWPORT["height"]
+    except Exception:
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        raise
+    _state.update(pw=pw, browser=browser, page=page, headless=False,
+                  engine="user-chrome", placement="tab", owned=False,
+                  viewport={"width": w, "height": h}, opened_at=time.time())
+
+
+def browser_open(url, placement=None):
+    """Open the browser (if needed) and go to a URL. Returns a screenshot.
+
+    placement: 'window' (default — AURA's own headed window) or 'tab' (a new
+    tab in YOUR running Chrome via CDP). 'desktop' is refused honestly —
+    Windows exposes no API for it. Asking for a different placement while
+    open closes and reopens there.
+    """
+    want = str(placement or _state.get("placement") or "window").lower().strip()
+    if want == "desktop":
+        return {"ok": False, "placement": "desktop", "message": _DESKTOP_REFUSAL}
+    if want not in PLACEMENTS:
+        return {"ok": False,
+                "message": f"Unknown browser placement '{want}' (use 'window' or 'tab')."}
     err = _need_pw()
     if err:
         return err
@@ -190,29 +260,41 @@ def browser_open(url):
         return {"ok": False, "message": msg}
     with _lock:
         try:
+            if _state["page"] is not None and _state.get("placement") != want:
+                _close_locked()
             if _state["page"] is None:
-                # System Chrome first (no download needed), bundled Chromium
-                # next; headed before headless so the user SEES what AURA does.
-                last_err = None
-                for headless, channel in ((False, "chrome"), (False, None),
-                                          (True, "chrome"), (True, None)):
+                if want == "tab":
                     try:
-                        pw, browser, page = _launch(headless, channel)
+                        _attach_tab_locked()
                     except Exception as e:
-                        last_err = e
-                        continue
-                    _state["headless"] = headless
-                    _state["engine"] = "chrome" if channel else "chromium"
-                    break
+                        return {"ok": False, "needsSetup": True, "placement": "tab",
+                                "message": _cdp_help(e)}
                 else:
-                    raise last_err
-                _state.update(pw=pw, browser=browser, page=page,
-                              opened_at=time.time())
+                    # System Chrome first (no download needed), bundled Chromium
+                    # next; headed before headless so the user SEES what AURA does.
+                    last_err = None
+                    for headless, channel in ((False, "chrome"), (False, None),
+                                              (True, "chrome"), (True, None)):
+                        try:
+                            pw, browser, page = _launch(headless, channel)
+                        except Exception as e:
+                            last_err = e
+                            continue
+                        _state["headless"] = headless
+                        _state["engine"] = "chrome" if channel else "chromium"
+                        break
+                    else:
+                        raise last_err
+                    _state.update(pw=pw, browser=browser, page=page,
+                                  placement="window", owned=True,
+                                  viewport=dict(VIEWPORT), opened_at=time.time())
             _goto_locked(target)
         except Exception as e:
             return {"ok": False, "message": _launch_error_hint(e)}
         out = _shot_locked()
-        out["message"] = (f"Browser open ({_state['engine']}): "
+        where = "your Chrome (new tab)" if _state.get("placement") == "tab" \
+            else _state["engine"]
+        out["message"] = (f"Browser open ({where}): "
                           f"{_state['title'] or _state['url']}")
         return out
 
@@ -238,8 +320,9 @@ def browser_shot():
 
 
 def _clamp(x, y):
-    return (max(0, min(int(x), VIEWPORT["width"] - 1)),
-            max(0, min(int(y), VIEWPORT["height"] - 1)))
+    w, h = _vp()
+    return (max(0, min(int(x), w - 1)),
+            max(0, min(int(y), h - 1)))
 
 
 def browser_click(x, y):
@@ -307,20 +390,42 @@ def browser_press(key):
             return {"ok": False, "message": f"{type(e).__name__}: {e}"}
 
 
+def _close_locked():
+    """Assumes _lock is held. Window mode closes everything; tab mode closes
+    ONLY NOVA's tab and disconnects — the user's browser keeps running."""
+    if not _state.get("owned", True):
+        try:
+            if _state["page"] is not None:
+                _state["page"].close()
+        except Exception:
+            pass
+    else:
+        try:
+            if _state["browser"] is not None:
+                _state["browser"].close()
+        except Exception:
+            pass
+    try:
+        if _state["pw"] is not None:
+            _state["pw"].stop()
+    except Exception:
+        pass
+    _state.update(pw=None, browser=None, page=None, headless=None,
+                  engine=None, url="", title="", opened_at=0,
+                  placement=None, owned=True, viewport=dict(VIEWPORT))
+
+
 def browser_close():
-    """Close the browser and release everything."""
+    """Close the browser and release everything (tab mode: only NOVA's tab)."""
     with _lock:
         page_was_open = _state["page"] is not None
-        for k in ("browser", "pw"):
-            try:
-                if _state[k] is not None:
-                    _state[k].close() if k == "browser" else _state[k].stop()
-            except Exception:
-                pass
-        _state.update(pw=None, browser=None, page=None, headless=None,
-                      engine=None, url="", title="", opened_at=0)
+        was_tab = _state.get("placement") == "tab"
+        _close_locked()
     if not _HAS_PW:
         return {"ok": False, "available": False, "message": _install_msg()}
-    return {"ok": True, "open": False,
-            "message": "Browser closed." if page_was_open
-                       else "Browser was already closed."}
+    if was_tab:
+        msg = ("NOVA's tab closed (your browser left running)." if page_was_open
+               else "Browser was already closed.")
+    else:
+        msg = "Browser closed." if page_was_open else "Browser was already closed."
+    return {"ok": True, "open": False, "message": msg}

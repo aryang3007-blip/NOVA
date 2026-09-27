@@ -1,9 +1,33 @@
 {
- "version": "1.12.0",
- "codename": "Sessions in SQLite",
+ "version": "1.13.0",
+ "codename": "Same Words, Same Result",
  "date": "2026-09-27",
- "assertions": 4086,
+ "assertions": 4162,
  "releases": [
+  {
+   "version": "1.13.0",
+   "codename": "Same Words, Same Result",
+   "date": "2026-09-27",
+   "headline": "The PPT generator stops being moody — document requests route deterministically and the detector understands everyday phrasings — and the AURA browser works where you choose: its own window or a tab in your Chrome.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**PPT routing is deterministic now.** The real moodiness was never the builder (it was already hardened end-to-end) — natural-language doc requests fell through to conversation and depended on the LLM's semantic tool-selection, so the same words sometimes built the file and sometimes just chatted. A new DOC stage in the priority router (3.5, right after desktop actions) claims explicit creation phrasing with zero model calls and runs the SAME docgen executor, so the result is identical every turn. Questions ABOUT documents ('how do I make a ppt', 'what do I put in a presentation') are vetoed and never create a file."
+    },
+    {
+     "kind": "fix",
+     "text": "**The doc detector learned everyday phrasings.** Plurals and synonyms now trigger ('a sheet of expenses', 'presentations for Monday', 'a document on X', 'docs for my API', 'balance sheet', 'letters to my team'), 'of'/'to' join the topic separators (matching the terminal's `/doc` parser both ways), a dangling kind word is trimmed from short topics ('best of 2024 ppt' → topic '2024'), and near-misses stay unclaimed ('cheat sheet', 'sheet music' fall through to the semantic path instead of becoming surprise spreadsheets)."
+    },
+    {
+     "kind": "feature",
+     "text": "**AURA browser placement is your choice** (AURA Live → AURA browser). OWN WINDOW (default) is today's behavior — AURA's own headed Chrome window. MY TAB attaches to YOUR running Chrome over CDP and drives a brand-new tab there; closing it closes only NOVA's tab and leaves your browser running, and if Chrome isn't started with `--remote-debugging-port=9222` you get the exact one-time command instead of a crash. OWN DESKTOP is shown disabled with the honest reason — Windows exposes no API for it — and the backend refuses it in words too. The choice persists across visits."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +76: `test-intent-doc` 58 (routing, 5x determinism, question vetoes, trigger coverage, no-steal across all other stages), `test-screen-browser` 56 (+18: CDP attach, tab-only close, setup instructions, placement switching). 43/43 node suites green; Python green except 4 pre-existing sandbox gaps (numpy/pptx/python-docx/tkinter aren't installed in this container — they pass on a full env)."
+    }
+   ]
+  },
   {
    "version": "1.12.0",
    "codename": "Sessions in SQLite",

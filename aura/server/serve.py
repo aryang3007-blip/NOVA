@@ -1810,8 +1810,9 @@ def _cli_doc_kind(arg):
         audience = am.group(1).strip()
         arg = arg[:am.start()].rstrip(" ,;:")
 
-    # topic: everything after on/about/for/of, else text minus the kind word
-    sep = _re.search(r"\b(?:on|about|for|regarding|covering|of)\s+(.+)$", arg, _re.I)
+    # topic: everything after on/about/for/of/to, else text minus the kind word
+    # (same separators as the app's detectDocRequest — the two must agree).
+    sep = _re.search(r"\b(?:on|about|for|regarding|covering|of|to)\s+(.+)$", arg, _re.I)
     if sep:
         topic = sep.group(1).strip()
     else:

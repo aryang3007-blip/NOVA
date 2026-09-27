@@ -162,7 +162,9 @@ export class LocalActions {
 
   /* ── AURA browser: the owned, drivable window ───────────────────────── */
   browserCapabilities() { return this.run('browser_capabilities', {}); }
-  browserOpen(url) { return this.run('browser_open', { url }); }
+  browserOpen(url, placement) {
+    return this.run('browser_open', placement ? { url, placement } : { url });
+  }
   browserNavigate(url) { return this.run('browser_navigate', { url }); }
   browserShot() { return this.run('browser_shot', {}); }
   browserClick(x, y) { return this.run('browser_click', { x, y }); }

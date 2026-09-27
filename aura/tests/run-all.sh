@@ -71,7 +71,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
          test-command-interpreter test-chats test-ask-act test-vision-pick test-device-voice test-resizers \
-         test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap test-boot-flag; do
+         test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap test-intent-doc test-boot-flag; do
   run "$t" node "tests/$t.mjs"
 done
 

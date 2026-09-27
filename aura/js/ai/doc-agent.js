@@ -137,10 +137,22 @@ export const DOC_KINDS = {
  * @type {Array<[RegExp, string]>}
  */
 const TRIGGERS = [
-  [/\b(ppt|pptx|power\s*point|powerpoint|slide\s*deck|presentation|deck|slides?)\b/i, 'pptx'],
-  [/\b(xlsx|excel|spread\s*sheet|spreadsheet|workbook|csv\s*sheet)\b/i, 'xlsx'],
-  [/\b(docx|word\s*doc|word\s*document|write\s*(?:me\s*)?an?\s*(?:report|essay|doc)|report|essay|letter)\b/i, 'docx'],
+  [/\b(pptx?|power\s*points?|powerpoints?|slide\s*decks?|presentations?|decks?|slides?)\b/i, 'pptx'],
+  [/\b(xlsx|excel|spread\s*sheets?|spreadsheets?|workbooks?|csv\s*sheets?|(?<!cheat\s)sheets?(?!\s+music))\b/i, 'xlsx'],
+  [/\b(docx|docs?|documents?|word\s*docs?(?:uments?)?|write\s*(?:me\s*)?an?\s*(?:report|essay|doc)|reports?|essays?|letters?)\b/i, 'docx'],
 ];
+
+/**
+ * Question openers — advice ABOUT documents, never creation ("how do I make
+ * a ppt", "what do I put in a presentation"). Shared with the intent
+ * router's DOC stage; can/could/would stay allowed ("can you make a ppt…"
+ * is a creation request). Lives here so the /doc command and the router
+ * can never disagree on what a question looks like.
+ */
+export const DOC_QUESTION = /^\s*(what|which|who|when|where|why|how|is|are|was|were|do|does|did|should)\b/i;
+
+/** A kind word left dangling at the end of a topic ("best of 2024 ppt"). */
+const TRAILING_KIND = /\s*\b(?:pptx?|power\s*points?|slide\s*decks?|presentations?|decks?|slides?|xlsx|excel|spread\s*sheets?|workbooks?|csv\s*sheets?|sheets?|docx?|docs?|documents?|word\s*docs?(?:uments?)?|reports?|essays?|letters?)\s*[.!?]*$/i;
 
 /** Extra-instruction clauses, e.g. "…with: history + timeline" or "…must include a comparison". */
 const DETAIL_PATTERNS = [
@@ -160,7 +172,9 @@ const DETAIL_PATTERNS = [
 export function detectDocRequest(text) {
   const t0 = String(text || '').trim();
   if (!t0) return null;
-  // Must look like an instruction, not a question ABOUT presentations.
+  // Questions ABOUT documents are advice requests, never creation.
+  if (DOC_QUESTION.test(t0)) return null;
+  // Must look like an instruction, not chat that merely mentions the words.
   if (!/\b(make|create|build|generate|write|prepare|draft|do|give|design)\b/i.test(t0)) return null;
 
   for (const [re, kind] of TRIGGERS) {
@@ -180,10 +194,16 @@ export function detectDocRequest(text) {
       }
     }
 
-    // Everything after "on/about/for" is the topic.
+    // Everything after "on/about/for/of/to" is the topic (same separators as
+    // the terminal's /doc parser — the two must agree). A kind word left
+    // dangling at the end of a SHORT topic ("best of 2024 ppt") is trimmed;
+    // long topics keep their words ("how to write a report" is the topic).
     let topic = '';
-    const on = /\b(?:on|about|for|regarding|covering)\s+(.+)$/i.exec(t);
-    if (on) topic = on[1];
+    const on = /\b(?:on|about|for|regarding|covering|of|to)\s+(.+)$/i.exec(t);
+    if (on) {
+      topic = on[1].trim();
+      if (topic.split(/\s+/).length <= 4) topic = topic.replace(TRAILING_KIND, '').trim();
+    }
     else {
       topic = t.replace(re, ' ')
                .replace(/\b(make|create|build|generate|write|prepare|draft|do|give|design|me|a|an|the|please)\b/gi, ' ')
