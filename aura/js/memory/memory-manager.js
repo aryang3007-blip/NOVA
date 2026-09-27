@@ -47,17 +47,22 @@ export class ConversationMemory {
 
   async load() {
     if (!this.persist) { this._loaded = true; this._chats = { activeId: this.sessionId, chats: {} }; return false; }
-    const d = await this.storage.get('messages');
-    if (Array.isArray(d)) this.messages = d;
+    // Index FIRST: it decides which session's messages to read. A missing
+    // index means legacy data, which always lived under the 'default'
+    // session — adopting it under that same id needs no migration.
     const idx = await this.storage.get('chats-index');
-    this._chats = (idx && typeof idx === 'object' && idx.chats) ? idx : { activeId: null, chats: {} };
-    // Adopt pre-session history (or a fresh boot) as the active chat.
+    const hadIndex = !!(idx && typeof idx === 'object' && idx.chats);
+    this._chats = hadIndex ? idx : { activeId: null, chats: {} };
     if (!this._chats.activeId || !this._chats.chats[this._chats.activeId]) {
+      this.sessionId = hadIndex ? this.sessionId : 'default';
       this._chats.activeId = this.sessionId;
     } else {
       this.sessionId = this._chats.activeId;
     }
-    this._touchIndex();
+    this.storage.setSession?.(this.sessionId);
+    const d = await this.storage.get('messages');
+    if (Array.isArray(d)) this.messages = d;
+    await this._touchIndex();
     this._loaded = true;
     return this.messages.length > 0;
   }
@@ -70,7 +75,10 @@ export class ConversationMemory {
 
   add(role, content) {
     if (content === undefined || content === null) return null;
-    const m = { role, content: String(content), t: Date.now() };
+    // Stable id: the DB upserts on it, so retries and re-syncs can never
+    // duplicate a message. Harmless to readers that only want role/content.
+    const m = { id: `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+                role, content: String(content), t: Date.now() };
     this.messages.push(m);
     this._save();
     this._touchIndex();
@@ -115,13 +123,18 @@ export class ConversationMemory {
 
   async clear() {
     // Nuclear by design ("Clear memory"): every chat, not just the active one.
+    // Removes run BEFORE the id is regenerated, so the active session's rows
+    // die too instead of leaking under the old id.
     const ids = Object.keys((this._chats && this._chats.chats) || {});
+    if (!ids.includes(this.sessionId)) ids.push(this.sessionId);
+    for (const id of ids) await this.storage.remove('chat:' + id);
+    await this.storage.remove('chats-index');
     this.messages = [];
     this.sessionId = ConversationMemory.newId();
     this._chats = { activeId: this.sessionId, chats: {} };
-    await this.storage.remove('messages');
-    for (const id of ids) await this.storage.remove('chat:' + id);
-    await this._saveIndex();
+    this.storage.setSession?.(this.sessionId);
+    await this._save();
+    await this._touchIndex();
     return true;
   }
 
@@ -165,7 +178,9 @@ export class ConversationMemory {
       preview: String(this.messages[this.messages.length - 1]?.content || '').slice(0, 80),
     };
     idx.activeId = id;
-    this._saveIndex();
+    // Returned so session methods can await durability; the add() hot path
+    // deliberately stays fire-and-forget.
+    return this._saveIndex();
   }
 
   async _saveIndex() {
@@ -198,7 +213,8 @@ export class ConversationMemory {
     }
     this.messages = [];
     this.sessionId = ConversationMemory.newId();
-    this._touchIndex();
+    this.storage.setSession?.(this.sessionId);
+    await this._touchIndex();
     await this._save();
     return this.sessionId;
   }
@@ -213,7 +229,8 @@ export class ConversationMemory {
     const archived = this.persist ? await this.storage.get('chat:' + id) : null;
     this.messages = Array.isArray(archived) ? archived : [];
     this.sessionId = id;
-    this._touchIndex();
+    this.storage.setSession?.(id);
+    await this._touchIndex();
     await this._save();
     return id;
   }
@@ -227,9 +244,10 @@ export class ConversationMemory {
     if (id === this.sessionId) {
       this.messages = [];
       this.sessionId = ConversationMemory.newId();
+      this.storage.setSession?.(this.sessionId);
       await this._save();
     }
-    this._touchIndex();
+    await this._touchIndex();
     return true;
   }
 

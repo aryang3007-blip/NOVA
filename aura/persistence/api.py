@@ -231,6 +231,9 @@ class PersistenceAPIHandler:
             limit = int(q.get("limit", 160))
             return {"ok": True, "messages": memory_repo.get_messages(session_id=session_id, limit=limit)}, 200
 
+        if sub == "memory/sessions":
+            return {"ok": True, "index": config_repo.get("aura.chatsIndex")}, 200
+
         if sub == "memory/window":
             max_turns = int(q.get("maxTurns", 20))
             return {"ok": True, "messages": memory_repo.get_conversation_window(max_turns=max_turns)}, 200
@@ -407,6 +410,13 @@ class PersistenceAPIHandler:
             ok = memory_repo.edit_message(payload.get("id"), payload.get("content", ""))
             return {"ok": ok}, 200 if ok else 404
 
+        if sub == "memory/sessions":
+            index = payload.get("index")
+            if not isinstance(index, dict) or not isinstance(index.get("chats"), dict):
+                return {"ok": False, "message": "index must be {activeId, chats: {...}}."}, 400
+            config_repo.set("aura.chatsIndex", index)
+            return {"ok": True}, 200
+
         if sub == "memory/preferences":
             ok = memory_repo.set_preference(
                 key=payload.get("key"),
@@ -571,6 +581,10 @@ class PersistenceAPIHandler:
             session_id = q.get("session") or p.get("session")
             memory_repo.clear_conversation(session_id=session_id)
             return {"ok": True, "message": "Conversation cleared."}, 200
+
+        if sub == "memory/sessions":
+            config_repo.delete("aura.chatsIndex")
+            return {"ok": True, "message": "Chat index cleared."}, 200
 
         if sub == "memory/preferences":
             key = q.get("key") or p.get("key")

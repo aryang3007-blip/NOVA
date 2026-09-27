@@ -23,7 +23,7 @@
 
 import { screenShare } from './vision/screen-share.js';
 import { ScreenCursor } from './vision/screen-cursor.js';
-import { ScreenAgent } from './ai/screen-agent.js';
+import { ScreenAgent, GRID_COLS, GRID_ROWS } from './ai/screen-agent.js';
 import { TaskAgent } from './ai/task-agent.js';
 import { AIEngine } from './ai/engine.js';
 import { localActions } from './actions/local-actions.js';
@@ -114,7 +114,7 @@ function buildStatic() {
     `<button class="sw${i ? '' : ' on'}" data-c="${c}" style="background:${c};color:${c}"
              aria-label="Marker colour ${c}"></button>`).join('');
 
-  $('gridmap').innerHTML = Array.from({ length: 96 }, (_, i) =>
+  $('gridmap').innerHTML = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, i) =>
     `<span class="gcell" data-i="${i}"></span>`).join('');
 
   $('spark').innerHTML = Array.from({ length: 28 }, () =>
@@ -399,11 +399,12 @@ async function runFind() {
 function paintGrid(cell) {
   for (const c of $$('#gridmap .gcell')) c.classList.remove('hit');
   if (!cell) return;
-  const m = /^([A-L])(\d+)$/i.exec(cell);
+  const m = /^([A-P])(\d+)$/i.exec(cell);
   if (!m) return;
   const col = m[1].toUpperCase().charCodeAt(0) - 65;
   const row = parseInt(m[2], 10) - 1;
-  const idx = row * 12 + col;
+  if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return;
+  const idx = row * GRID_COLS + col;
   $$('#gridmap .gcell')[idx]?.classList.add('hit');
 }
 

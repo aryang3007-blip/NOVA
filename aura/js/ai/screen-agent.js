@@ -76,9 +76,13 @@ export const OCR_CANDIDATES = [
  */
 export const WEAK_READERS = /moondream|blip|vit-gpt2/i;
 
-/** Grid used for coarse spatial reference. */
-export const GRID_COLS = 12;
-export const GRID_ROWS = 8;
+/**
+ * Grid used for coarse spatial reference. 16x10: the 12x8 grid was missing
+ * small buttons (a target could hide inside one coarse cell), so cells are
+ * now ~80x72px on a 1280x720 frame — still readable labels, much finer aim.
+ */
+export const GRID_COLS = 16;
+export const GRID_ROWS = 10;
 
 /** Questions that genuinely need pixels, not just text. */
 const NEEDS_REAL_VISION =
@@ -416,7 +420,7 @@ export class ScreenAgent {
     const modelUsed = read.model;
     trace?.ok('Model replied', out.slice(0, 80) || '(empty)');
 
-    const cell = /\b([A-L])\s*-?\s*([1-8])\b/i.exec(out);
+    const cell = /\b([A-P])\s*-?\s*(10|[1-9])\b/i.exec(out);
     if (!cell || /NOTFOUND/i.test(out)) {
       trace?.warn('Parse cell', 'no valid grid reference in the reply');
       return { ok: false, message: `Could not find “${target}” on the shared screen.\n\nModel said: ${out.trim().slice(0, 120) || '(nothing)'}` };
@@ -912,7 +916,7 @@ export async function overlayGrid(dataUrl, w, h) {
 export function parseGridRefs(text) {
   const out = [];
   for (const line of String(text || '').split('\n')) {
-    const m = /^(.*?)\s*\[\s*([A-L])\s*([1-8])\s*\]\s*$/i.exec(line.trim());
+    const m = /^(.*?)\s*\[\s*([A-P])\s*(10|[1-9])\s*\]\s*$/i.exec(line.trim());
     if (m && m[1].trim()) {
       out.push({ text: m[1].trim(), col: m[2].toUpperCase().charCodeAt(0) - 65, row: +m[3] - 1 });
     }
@@ -1011,8 +1015,8 @@ export function salvageFromProse(text) {
   const steps = [];
 
   // A named grid cell anywhere in the reply is a strong signal.
-  const cell = /\bcell\s*([A-L])\s*-?\s*(\d{1,2})\b/i.exec(t)
-            || /\b([A-L])\s?(\d{1,2})\b(?=[^\w]*(?:cell|square|grid)?)/.exec(t);
+  const cell = /\bcell\s*([A-P])\s*-?\s*(\d{1,2})\b/i.exec(t)
+            || /\b([A-P])\s?(\d{1,2})\b(?=[^\w]*(?:cell|square|grid)?)/.exec(t);
 
   const clickWord = /\b(click|press|tap|select|choose|hit)\b/i.exec(t);
   if (clickWord && cell) {

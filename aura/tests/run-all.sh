@@ -98,6 +98,7 @@ run test-features python3 tests/test-features.py
 run test-terminal-cli python3 tests/test-terminal-cli.py
 run test-controls python3 tests/test-controls.py
 run test-screen-browser python3 tests/test-screen-browser.py
+run test-memory-sessions python3 tests/test-memory-sessions.py
 run test-osint-scope python3 tests/test-osint-scope.py
 run test-osint-confidence python3 tests/test-osint-confidence.py
 run test-osint-fetch python3 tests/test-osint-fetch.py

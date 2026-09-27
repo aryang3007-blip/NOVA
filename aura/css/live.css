@@ -463,7 +463,7 @@ kbd {
 
 /* ══════════════ GRID MAP ══════════════ */
 .gridmap {
-  display: grid; grid-template-columns: repeat(12, 1fr); grid-template-rows: repeat(8, 1fr);
+  display: grid; grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(10, 1fr);
   gap: 2px; aspect-ratio: 16/9; border-radius: var(--r-md); padding: 5px;
   background: rgba(0,0,0,.3); border: 1px solid var(--edge);
 }

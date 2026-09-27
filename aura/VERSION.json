@@ -1,9 +1,33 @@
 {
- "version": "1.11.1",
- "codename": "Chrome First, Dock Locked, Retry Patient",
- "date": "2026-09-26",
- "assertions": 4049,
+ "version": "1.12.0",
+ "codename": "Sessions in SQLite",
+ "date": "2026-09-27",
+ "assertions": 4086,
  "releases": [
+  {
+   "version": "1.12.0",
+   "codename": "Sessions in SQLite",
+   "date": "2026-09-27",
+   "headline": "Deleted chats stay deleted (sessions fully DB-backed), the locate grid sharpens to 16x10, and My games moves to the top.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**Sessions live in SQLite now** — every chat's messages sync to its own server session (idempotent upserts by stable message id: tails append, streaming edits re-upsert, trims do one full replace), the index persists via new `memory/sessions` endpoints, and deletes clear server rows — so a chat deleted in Conversations can never resurrect in a new tab. Session methods await index durability; pre-existing local-only chats/indexes auto-migrate on first read. Honest caveat: rows the old build merged into the shared `default` session stay merged (they can't be unmixed) — everything from here on is properly separated."
+    },
+    {
+     "kind": "feature",
+     "text": "**16x10 locate grid** (was 12x8) — cells are ~80x72px on a 720p frame so small buttons stop hiding inside one coarse cell. Overlay, prompts, cell parsing (`P10`-style refs), the /screen minimap, and tests all move together."
+    },
+    {
+     "kind": "feature",
+     "text": "**/games reorder** — My games is first; Create a game and Generate with AI become collapsed cards below it."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +37: `test-memory-sessions` 17 (index round-trip, session isolation, upsert idempotency), `test-memory-db` 18 (fake-server end-to-end incl. the delete-then-reload case), `test-screen-agent` 114 (two-digit rows, out-of-grid rejection). 42/42 node suites green; controls 35, database 55, bridge untouched."
+    }
+   ]
+  },
   {
    "version": "1.11.1",
    "codename": "Chrome First, Dock Locked, Retry Patient",

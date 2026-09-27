@@ -265,6 +265,44 @@ export class PersistenceClient {
     }
   }
 
+  /* ── CHAT SESSIONS (index; messages live under their session id) ────── */
+
+  async getSessions() {
+    if (!await this.isAvailable()) return null;
+    try {
+      const res = await this._fetch(`${this.baseUrl}/api/db/memory/sessions`, { cache: 'no-store' });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.index ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async saveSessions(index) {
+    if (!await this.isAvailable()) return false;
+    try {
+      const res = await this._fetch(`${this.baseUrl}/api/db/memory/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async clearSessions() {
+    if (!await this.isAvailable()) return false;
+    try {
+      const res = await this._fetch(`${this.baseUrl}/api/db/memory/sessions`, { method: 'DELETE' });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
   /* ── USER PREFERENCES ────────────────────────────────────────────── */
 
   async getPreferences() {

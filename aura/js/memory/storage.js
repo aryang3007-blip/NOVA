@@ -36,6 +36,8 @@ export class MemoryStorage {
   async keys(_prefix = '') { return []; }
   async clear() { return false; }
   async size() { return (await this.keys()).length; }
+  /** Active chat session for providers that sync per-session. No-op here. */
+  setSession(_id) { /* InMemory/LocalStorage are session-agnostic */ }
 }
 
 /** Always works — used in Node tests and as the fallback when storage is blocked. */
@@ -127,6 +129,18 @@ export class DatabaseStorageProvider extends MemoryStorage {
     this.kind = 'sqlite(api/db)';
     this.fallback = new LocalStorageProvider(opts);
     this._mem = new Map();
+    // Chat sessions: every chat's messages live in SQLite under its session
+    // id ('default' = the legacy chat). _synced tracks how many rows of the
+    // in-memory array are already stored, per session, so syncs append tails.
+    this.sessionId = 'default';
+    this._synced = {};
+  }
+
+  setSession(id) {
+    id = String(id || 'default');
+    if (id === this.sessionId) return;
+    this.sessionId = id;
+    delete this._synced[id];      // recount against the server on next write
   }
 
   async _apiAvailable() {
@@ -138,15 +152,102 @@ export class DatabaseStorageProvider extends MemoryStorage {
     }
   }
 
+  /**
+   * Read one chat's messages from its server session. When the server has
+   * nothing but a local archive exists (chats created before sessions went
+   * DB-backed), the local copy is adopted AND pushed, once, so the server
+   * catches up instead of the chat vanishing.
+   */
+  async _getSessionMessages(session, fallbackKeys) {
+    const { persistenceClient } = await import('../core/persistence-client.js');
+    const local = async () => {
+      for (const k of fallbackKeys) {
+        const v = await this.fallback.get(k);
+        if (Array.isArray(v) && v.length) return v;
+      }
+      return null;
+    };
+    if (!await this._apiAvailable()) return (await local()) || [];
+    const msgs = await persistenceClient.getMessages(session);
+    if (msgs === null) return (await local()) || [];
+    if (!msgs.length) {
+      const adopted = await local();
+      if (adopted) {
+        this._synced[session] = 0;
+        await this._syncSessionMessages(session, adopted);
+        return adopted;
+      }
+    }
+    return msgs;
+  }
+
+  /** Read the chat index, migrating a local-only index to the server once. */
+  async _getIndex() {
+    if (!await this._apiAvailable()) return this.fallback.get('chats-index');
+    const { persistenceClient } = await import('../core/persistence-client.js');
+    const idx = await persistenceClient.getSessions();
+    if (idx && typeof idx === 'object' && idx.chats) return idx;
+    const local = await this.fallback.get('chats-index');
+    if (local && local.chats) {
+      await persistenceClient.saveSessions(local);
+      return local;
+    }
+    return null;
+  }
+
+  /**
+   * Sync one chat's messages to its server session. Incremental and
+   * idempotent: new tails append (upsert by message id), edits to the last
+   * message re-upsert it, and a shrunk array (trim) triggers one full
+   * replace. Message objects gain stable ids permanently on first sync.
+   */
+  async _syncSessionMessages(session, arr) {
+    if (!await this._apiAvailable()) return true;
+    const { persistenceClient } = await import('../core/persistence-client.js');
+    arr = Array.isArray(arr) ? arr : [];
+    for (const m of arr) {
+      if (m && !m.id) m.id = `m_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    let known = this._synced[session];
+    if (known === undefined) {
+      const cur = await persistenceClient.getMessages(session).catch(() => null);
+      const curIds = new Set((cur || []).map((m) => m && m.id).filter(Boolean));
+      const overlap = arr.filter((m) => m && m.id && curIds.has(m.id)).length;
+      if (!cur || !cur.length) known = 0;
+      else if (cur.length > arr.length && overlap === arr.length) { known = cur.length; }
+      else if (arr.length < cur.length) { await persistenceClient.clearConversation(session); known = 0; }
+      else known = overlap;
+      this._synced[session] = known;
+    } else if (arr.length < known) {
+      await persistenceClient.clearConversation(session);
+      known = this._synced[session] = 0;
+    }
+    // Always re-upsert the last row: assistant streaming edits it in place.
+    const tail = arr.slice(Math.max(0, known - 1));
+    for (const m of tail) {
+      await persistenceClient.addMessage({
+        role: m.role, content: m.content, sessionId: session,
+        pinned: !!m.pinned, id: m.id,
+      });
+    }
+    this._synced[session] = arr.length;
+    return true;
+  }
+
   async get(key) {
+    if (this.namespace === 'aura.mem.conv' && (key === 'messages' || key.startsWith('chat:'))) {
+      const session = key === 'messages' ? this.sessionId : key.slice(5);
+      const fb = key === 'messages' && session === 'default'
+        ? [`sessmsg:${session}`, 'messages'] : [`sessmsg:${session}`, key];
+      return this._getSessionMessages(session, fb);
+    }
+    if (this.namespace === 'aura.mem.conv' && key === 'chats-index') {
+      return this._getIndex();
+    }
     if (!await this._apiAvailable()) {
       return this.fallback.get(key);
     }
     const { persistenceClient } = await import('../core/persistence-client.js');
-    if (this.namespace === 'aura.mem.conv' && key === 'messages') {
-      const msgs = await persistenceClient.getMessages();
-      return msgs !== null ? msgs : this.fallback.get(key);
-    }
     if (this.namespace === 'aura.mem.pref' && key === 'prefs') {
       const prefs = await persistenceClient.getPreferences();
       return prefs !== null ? prefs : this.fallback.get(key);
@@ -161,16 +262,20 @@ export class DatabaseStorageProvider extends MemoryStorage {
   async set(key, value) {
     // Keep local fallback in sync for safety
     await this.fallback.set(key, value);
+    if (this.namespace === 'aura.mem.conv' && (key === 'messages' || key.startsWith('chat:'))) {
+      const session = key === 'messages' ? this.sessionId : key.slice(5);
+      await this.fallback.set(`sessmsg:${session}`, value);
+      return this._syncSessionMessages(session, value);
+    }
+    if (this.namespace === 'aura.mem.conv' && key === 'chats-index') {
+      if (!await this._apiAvailable()) return true;
+      const { persistenceClient } = await import('../core/persistence-client.js');
+      await persistenceClient.saveSessions(value);
+      return true;
+    }
     if (!await this._apiAvailable()) return true;
 
     const { persistenceClient } = await import('../core/persistence-client.js');
-    if (this.namespace === 'aura.mem.conv' && key === 'messages') {
-      if (Array.isArray(value) && value.length > 0) {
-        const last = value[value.length - 1];
-        if (last) await persistenceClient.addMessage(last);
-      }
-      return true;
-    }
     if (this.namespace === 'aura.mem.pref' && key === 'prefs') {
       if (value && typeof value === 'object') {
         for (const [k, v] of Object.entries(value)) {
@@ -195,12 +300,25 @@ export class DatabaseStorageProvider extends MemoryStorage {
 
   async remove(key) {
     await this.fallback.remove(key);
+    if (this.namespace === 'aura.mem.conv' && (key === 'messages' || key.startsWith('chat:'))) {
+      const session = key === 'messages' ? this.sessionId : key.slice(5);
+      await this.fallback.remove(`sessmsg:${session}`);
+      delete this._synced[session];
+      if (!await this._apiAvailable()) return true;
+      const { persistenceClient } = await import('../core/persistence-client.js');
+      await persistenceClient.clearConversation(session);
+      return true;
+    }
+    if (this.namespace === 'aura.mem.conv' && key === 'chats-index') {
+      if (!await this._apiAvailable()) return true;
+      const { persistenceClient } = await import('../core/persistence-client.js');
+      await persistenceClient.clearSessions();
+      return true;
+    }
     if (!await this._apiAvailable()) return true;
 
     const { persistenceClient } = await import('../core/persistence-client.js');
-    if (this.namespace === 'aura.mem.conv' && key === 'messages') {
-      await persistenceClient.clearConversation();
-    } else if (this.namespace === 'aura.mem.pref' && key === 'prefs') {
+    if (this.namespace === 'aura.mem.pref' && key === 'prefs') {
       // Cleared in SQLite
     } else if (this.namespace === 'aura.mem.know' && key === 'documents') {
       // Cleared in SQLite

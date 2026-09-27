@@ -17,24 +17,24 @@
 
 <main>
   <section>
-    <h2>Create a game</h2>
-    <div id="templates" class="grid"><p class="muted">Loading templates…</p></div>
+    <h2>My games <span id="count" class="muted"></span></h2>
+    <div id="games" class="grid"><p class="muted">Loading…</p></div>
   </section>
 
-  <section>
-    <h2>Generate with AI</h2>
+  <details class="studio-fold">
+    <summary>Create a game</summary>
+    <div id="templates" class="grid"><p class="muted">Loading templates…</p></div>
+  </details>
+
+  <details class="studio-fold">
+    <summary>Generate with AI</summary>
     <p class="muted">Describe a game — your local Ollama model writes it as one self-contained file.</p>
     <div class="gen-row">
       <input id="gen-q" type="text" maxlength="300" placeholder="e.g. snake but the apples move">
       <button id="gen-go" class="btn">Generate</button>
     </div>
     <div id="gen-status" class="muted"></div>
-  </section>
-
-  <section>
-    <h2>My games <span id="count" class="muted"></span></h2>
-    <div id="games" class="grid"><p class="muted">Loading…</p></div>
-  </section>
+  </details>
 </main>
 
 <div id="preview-modal" class="modal hidden">
