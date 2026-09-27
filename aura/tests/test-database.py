@@ -277,6 +277,37 @@ def run_all_tests():
     restored_cfg = ConfigRepository(restore_mgr)
     check("Restored database retains config data", restored_cfg.get("theme") == "aura-gold")
 
+    # ── 11b. Database file import (machine migration) ─────────────────
+    import_mgr = DatabaseManager(TEST_DIR / "aura_imported.db")
+    import_mgr.initialize()
+    res = import_mgr.import_bytes(backup_file.read_bytes(), "aura.db")
+    check("Import accepts a real AURA db", res["tables"] > 0)
+    check("Import snapshots current db first",
+          Path(res["preRestoreBackup"]).exists())
+    check("Imported database retains config data",
+          ConfigRepository(import_mgr).get("theme") == "aura-gold")
+    for bad, name in [(b"", "empty upload"),
+                      (b"not a database file....", "non-sqlite file")]:
+        try:
+            import_mgr.import_bytes(bad, name)
+            check(f"Import rejects {name}", False)
+        except ValueError:
+            check(f"Import rejects {name}", True)
+    foreign = TEST_DIR / "foreign.db"
+    fconn = DatabaseManager(foreign).get_connection()
+    fconn.execute("CREATE TABLE IF NOT EXISTS other (id INTEGER)")
+    fconn.commit()
+    try:
+        import_mgr.import_bytes(foreign.read_bytes(), "foreign.db")
+        check("Import rejects non-AURA sqlite", False)
+    except ValueError:
+        check("Import rejects non-AURA sqlite", True)
+    r1, c1 = PersistenceAPIHandler.handle_post("/api/db/import", {})
+    check("Import API needs file data", r1["ok"] is False and c1 == 400)
+    r2, c2 = PersistenceAPIHandler.handle_post(
+        "/api/db/import", {"filename": "x.db", "data": "!!!not-base64!!!"})
+    check("Import API rejects bad base64", r2["ok"] is False and c2 == 400)
+
     # ── 12. Concurrency Under Load (Multi-Threading) ──────────────────
     test_section("Multi-Threaded Concurrency (WAL Mode)")
     errors = []

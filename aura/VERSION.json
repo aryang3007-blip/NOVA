@@ -1,9 +1,25 @@
 {
- "version": "1.14.0",
- "codename": "Never Stuck on One Model",
+ "version": "1.14.1",
+ "codename": "Take Your Brain With You",
  "date": "2026-09-27",
- "assertions": 4197,
+ "assertions": 4205,
  "releases": [
+  {
+   "version": "1.14.1",
+   "codename": "Take Your Brain With You",
+   "date": "2026-09-27",
+   "headline": "Moving machines? The /db page now imports a database FILE — upload your old aura.db and settings, chats, budget and usage come over.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**Database file import** (/db → Backup/restore → IMPORT DATABASE FILE, `POST /api/db/import`). Pick your old `aura.db` (or a server backup) and it replaces the current database after an automatic pre-import snapshot. Uploads are validated — real SQLite, has the AURA `settings` table, 48 MB cap — with honest errors otherwise. Tip baked into the UI: CREATE BACKUP on the old machine first and upload that, since a raw file copy can miss WAL data. And the honest caveat, stated in three places: **API keys do NOT transfer** — they live in the OS-bound vault (`vault.bin`, DPAPI/user-bound encryption), so re-enter them in Settings after migrating."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +8: database suite 63/63 (import happy path, pre-import snapshot, config carried over, empty/non-sqlite/foreign-file rejections, API-level bad-base64/missing-data). Live-verified over HTTP."
+    }
+   ]
+  },
   {
    "version": "1.14.0",
    "codename": "Never Stuck on One Model",

@@ -376,6 +376,33 @@ class PersistenceAPIHandler:
             except Exception as e:
                 return {"ok": False, "message": f"Restore failed: {e}"}, 500
 
+        if sub == "import":
+            # Machine migration: upload an aura.db FILE (base64). Validated as
+            # a real AURA sqlite db; current db is snapshotted first. NOTE:
+            # API keys are NOT in the database (OS-bound vault.bin) — they
+            # must be re-entered in Settings after migrating machines.
+            filename = str(payload.get("filename") or "upload.db")[:128]
+            data = payload.get("data") or ""
+            if not isinstance(data, str) or not data.strip():
+                return {"ok": False, "message": "No file data received."}, 400
+            try:
+                import base64 as _b64
+                raw = _b64.b64decode(data, validate=True)
+            except Exception:
+                return {"ok": False, "message": "Upload is not valid base64."}, 400
+            try:
+                res = db_manager.import_bytes(raw, filename)
+                return {"ok": True, "filename": filename,
+                        "preRestoreBackup": res["preRestoreBackup"],
+                        "tables": res["tables"], "bytes": res["bytes"],
+                        "message": f"Imported {filename} ({res['tables']} tables). "
+                                   "Pre-import backup kept. Re-enter API keys in Settings — "
+                                   "they live in the OS vault, not the database."}, 200
+            except ValueError as e:
+                return {"ok": False, "message": str(e)}, 400
+            except Exception as e:
+                return {"ok": False, "message": f"Import failed: {e}"}, 500
+
         if sub == "config":
             cfg = payload.get("config") if "config" in payload else payload
             # Protect API keys if passed — into the vault, NOT the config row.

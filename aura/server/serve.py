@@ -766,6 +766,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
 
         # ── Database & Persistence API (POST)
+        # Import carries a whole .db file (base64) — needs a bigger body cap.
+        if path.rstrip("/") == "/api/db/import":
+            body = self._read_body(limit=64 << 20)
+            if body is None:
+                return self._json({"ok": False, "message": "Upload too large (max 64 MB)."}, 413)
+            try:
+                p = json.loads(body or b"{}")
+            except Exception:
+                p = {}
+            try:
+                data, code = PersistenceAPIHandler.handle_post(path, p)
+                return self._json(data, code)
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Database error: {e}"}, 500)
         if path.startswith("/api/db/"):
             body = self._read_body(limit=5 << 20)
             try:
