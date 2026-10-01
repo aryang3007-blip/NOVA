@@ -1,9 +1,33 @@
 {
- "version": "1.14.1",
- "codename": "Take Your Brain With You",
- "date": "2026-09-27",
- "assertions": 4205,
+ "version": "1.15.0",
+ "codename": "Say It, Play It",
+ "date": "2026-10-01",
+ "assertions": 4246,
  "releases": [
+  {
+   "version": "1.15.0",
+   "codename": "Say It, Play It",
+   "date": "2026-10-01",
+   "headline": "\"Hey AURA… I'm bored\" now opens a numbered menu — say 1 for music, 2 for a game — and every page opens by voice.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**Every page by voice.** \"Open games / 3D models / OSINT / the database / the companion / master controls / the dev console / go home\" navigates there (new pure `parsePageNav`, wired into the main router BEFORE the generic `/open` catch so \"open games\" no longer tries to launch a desktop app). Flag-gated pages are checked first and answer honestly when switched off in Master Controls. The /screen omni box hops too."
+    },
+    {
+     "kind": "feature",
+     "text": "**\"I'm bored\" menu (`/bored`).** \"I am bored / this is boring / entertain me\" renders a numbered card — 1. Play music, 2. Play a game — and the next utterance resolves it: \"one\", \"the second one\", or \"cancel\" (pure `parseChoice`, 60 s window, works typed or spoken through the commander follow-up). `/play` lists installed games numbered so \"three\" launches game 3."
+    },
+    {
+     "kind": "feature",
+     "text": "**Music, three routes (`/music`).** Bare \"play music\" still resumes via screen control (`/media play`, unchanged); \"play some music / put on some music\" shows Resume · YouTube Music · Spotify; \"play <song> / <song> by <artist> / <playlist> playlist / X on spotify\" opens a direct search link on YouTube or Spotify (bridge opens it, offline shows a tap-able link)."
+    },
+    {
+     "kind": "note",
+     "text": "Wake word itself needed no changes: \"hey aura\" is in the default phrase list, custom words persist in Settings → Voice, and wake-only already re-arms command listening. Suites +41: interpreter 109/109, module-parse gate 125/125."
+    }
+   ]
+  },
   {
    "version": "1.14.1",
    "codename": "Take Your Brain With You",

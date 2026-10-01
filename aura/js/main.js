@@ -55,7 +55,7 @@ import { FOLLOWUP_WINDOW_MS, REARM_DELAY_MS, shouldRearmCommander, followupOpen 
 import { openFeature } from './features/launcher.js';
 import { parseFeatureIntent } from './features/intent.js';
 import { parseDeviceVoiceIntent } from './ai/device-router.js';
-import { interpretSpokenCommand, parseLiveNav } from './voice/command-interpreter.js';
+import { interpretSpokenCommand, parseLiveNav, parsePageNav, parseChoice } from './voice/command-interpreter.js';
 import { InteractionManager, DWELL_EV } from './vision/interaction-manager.js';
 import { TraceView } from './ui/trace-view.js';
 
@@ -3537,7 +3537,44 @@ class AuraApp {
    * Nothing here bypasses a safety gate: commands run through plugins.run,
    * exactly like typed input. Returns true when handled.
    */
+  /**
+   * Arm a numbered follow-up choice ("say 1 or 2") for the next utterance.
+   * Called by /bored, /music and /play; resolves in maybeFeatureIntent via
+   * the pure parseChoice() helper. Voice follow-ups arrive through the
+   * commander re-arm window; typed users get a full 60 seconds.
+   * @param {{label:string, cmd:string}[]} options
+   */
+  armPendingChoice(options) {
+    const opts = (options || []).filter(o => o && o.cmd).slice(0, 9);
+    if (!opts.length) return;
+    this._pendingChoice = { options: opts, until: Date.now() + 60000 };
+  }
+
   maybeFeatureIntent(text) {
+    // Pending numbered choice ("one", "the second one", "cancel") — armed
+    // by /bored, /music and /play. Checked FIRST so a bare number never
+    // falls through to the AI; anything else leaves the choice armed until
+    // its window lapses.
+    if (this._pendingChoice) {
+      if (Date.now() >= this._pendingChoice.until) {
+        this._pendingChoice = null;
+      } else {
+        const ch = parseChoice(text, this._pendingChoice.options.length);
+        if (ch?.kind === 'pick') {
+          const opt = this._pendingChoice.options[ch.index];
+          this._pendingChoice = null;
+          this.pushSystemMessage(`🗣 understood — option ${ch.index + 1}: **${opt.label}**`);
+          this.ai.send(opt.cmd);
+          return true;
+        }
+        if (ch?.kind === 'cancel') {
+          this._pendingChoice = null;
+          this.pushSystemMessage('No problem — cancelled.');
+          return true;
+        }
+      }
+    }
+
     const f = parseFeatureIntent(text);
     if (f) {
       this.openFeaturePopup(f.kind, f.prefill);
@@ -3554,6 +3591,25 @@ class AuraApp {
         return true;
       }
       window.location.href = `/screen${nav.prompt ? `?prompt=${encodeURIComponent(nav.prompt)}` : ''}`;
+      return true;
+    }
+
+    // Every other AURA page by voice ("open games", "take me to the
+    // 3d models", "open the database"…). Runs BEFORE interpretSpokenCommand
+    // whose generic "/open X" catch would otherwise hijack these into
+    // desktop-app launches. Flag-gated pages are checked first so a
+    // switched-off page answers honestly instead of showing raw JSON.
+    const pg = parsePageNav(text);
+    if (pg) {
+      this.pushSystemMessage(`🗣 understood — opening **${pg.label}**…`);
+      const gate = pg.flag ? flagIsOn(pg.flag) : Promise.resolve(true);
+      gate.then(
+        (on) => {
+          if (on) window.location.href = pg.page;
+          else this.pushSystemMessage(`⚠ **${pg.label}** is switched OFF in Master Controls — re-enable it there to open it.`);
+        },
+        () => { window.location.href = pg.page; },
+      );
       return true;
     }
 

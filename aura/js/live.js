@@ -959,6 +959,11 @@ async function handleOmniPrompt(v) {
     return;
   }
 
+  // Cross-page voice hop ("open games", "take me to the database") — the
+  // live page answers these by navigating, like the main app does.
+  const hop = parsePageNav(v);
+  if (hop) { window.location.href = hop.page; return; }
+
   const intent = classifyLivePrompt(v);
   if (intent?.kind === 'live') {
     show('live');

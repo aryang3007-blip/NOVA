@@ -586,6 +586,53 @@ export function registerBuiltins(registry, ctx) {
         },
       },
       {
+        name: 'music', usage: '/music [song|playlist|open youtube|open spotify]',
+        help: 'Play music: web players or direct song links',
+        run: async (args, c) => {
+          const A = c.ui?.actions;
+          const q = (args || '').trim();
+          // No query → the three routes: screen-control resume, YouTube
+          // Music, Spotify. Saying the number runs it (pending choice).
+          if (!q) {
+            c.ui?.armPendingChoice?.([
+              { label: 'Resume what\'s playing', cmd: '/media play' },
+              { label: 'YouTube Music', cmd: '/music open youtube' },
+              { label: 'Spotify', cmd: '/music open spotify' },
+            ]);
+            return '🎵 **How should we play it?** — say the number, or name a song (`/music despacito`)\n\n'
+              + '1️⃣ **Resume** — toggle whatever\'s playing via screen control (`/media play`)\n'
+              + '2️⃣ **YouTube Music** — [open the web player](https://music.youtube.com/)\n'
+              + '3️⃣ **Spotify** — [open the web player](https://open.spotify.com/)\n\n'
+              + '_For a specific track say “play despacito” — for Spotify results say “play X on spotify”._';
+          }
+          const om = /^open\s+(youtube|yt music|youtubemusic|spotify)\b/i.exec(q);
+          if (om) {
+            const spot = /spotify/i.test(om[1]);
+            const url = spot ? 'https://open.spotify.com/' : 'https://music.youtube.com/';
+            const label = spot ? 'Spotify' : 'YouTube Music';
+            if (A?.available) {
+              const r = await A.openUrl(url);
+              return r.ok ? `✅ ${r.message}` : `⚠ ${r.message}\n\nOr open it yourself: [${label}](${url})`;
+            }
+            return `🔗 [${label}](${url})\n\n_(action bridge offline — tap the link, or restart with \`--allow-actions\` and I'll open it for you)_`;
+          }
+          // "X on spotify/youtube" → that service's search; anything else →
+          // YouTube search. Both are direct redirections to the track.
+          const sm = /^(.*?)\s+on\s+(spotify|youtube|yt)$/i.exec(q);
+          const query = ((sm ? sm[1] : q) || '').trim() || q;
+          const spot = sm ? /spotify/i.test(sm[2]) : false;
+          const url = spot
+            ? `https://open.spotify.com/search/${encodeURIComponent(query)}`
+            : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+          const label = `${query} (${spot ? 'Spotify' : 'YouTube'})`;
+          if (A?.available) {
+            const r = await A.openUrl(url);
+            return r.ok ? `🎵 **${label}**\n\n✅ ${r.message}` : `🎵 **${label}**\n\n⚠ ${r.message}\n\n[${label}](${url})`;
+          }
+          return `🎵 **${label}**\n\n🔗 [${label}](${url})\n\n_(bridge offline — tap the link, or restart with \`--allow-actions\`)_`;
+        },
+      },
+      {
         name: 'volume', usage: '/volume <0-100|up|down|mute>', help: 'Set system volume',
         run: async (args, c) => {
           const v = (args || '').trim().toLowerCase();
@@ -803,7 +850,7 @@ export function registerBuiltins(registry, ctx) {
     id: 'play', name: 'Play a game', description: 'Installed games, quick access, store.',
     commands: [{
       name: 'play', usage: '/play', help: 'What games can I play?',
-      run: async () => {
+      run: async (_a, c) => {
         let token = '';
         try {
           token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
@@ -827,9 +874,11 @@ export function registerBuiltins(registry, ctx) {
         const found = res.games || [];
         const lines = [];
         if (found.length) {
-          lines.push('🎮 **Installed games** — `/open <name>` to launch:');
-          found.slice(0, 12).forEach(g => lines.push(`• **${g.name}** — \`/open ${g.name}\``));
-          if (found.length > 12) lines.push(`• …and ${found.length - 12} more.`);
+          lines.push('🎮 **Installed games** — say the number, or `/open <name>`:');
+          found.slice(0, 9).forEach((g, i) => lines.push(`${i + 1}. **${g.name}** — \`/open ${g.name}\``));
+          if (found.length > 9) lines.push(`• …and ${found.length - 9} more.`);
+          // Numbered voice follow-up: "two" launches game 2 (60 s window).
+          c?.ui?.armPendingChoice?.(found.slice(0, 9).map(g => ({ label: g.name, cmd: `/open ${g.name}` })));
         } else {
           lines.push('No installed games spotted (I look for names like Roblox, Steam, Minecraft).');
         }
@@ -840,6 +889,20 @@ export function registerBuiltins(registry, ctx) {
         const store = String(res.store_search || '').replace('{q}', 'games');
         lines.push('', `More in the store: [search “games”](${store})`);
         return lines.join('\n');
+      },
+    },
+    {
+      name: 'bored', aliases: ['entertain'], usage: '/bored', help: 'Bored? Pick music or a game',
+      run: async (_a, c) => {
+        // Numbered voice follow-up: "one" → music, "two" → games.
+        c?.ui?.armPendingChoice?.([
+          { label: 'Play music', cmd: '/music' },
+          { label: 'Play a game', cmd: '/play' },
+        ]);
+        return '🎲 **Bored? Say the number:**\n\n'
+          + '1️⃣ **Play music** — web player, resume, or a specific song (`/music`)\n'
+          + '2️⃣ **Play a game** — installed + quick-access web games (`/play`)\n\n'
+          + '_Or just say “play some music” / “play a game”._';
       },
     }],
   });

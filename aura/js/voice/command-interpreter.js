@@ -42,6 +42,95 @@ export function parseLiveNav(text) {
   return prompt ? { prompt } : {};
 }
 
+/* ── page navigation: EVERY aura page by voice, not just /screen ──────
+ * Pure like parseLiveNav: returns {page, label, flag} or null; the caller
+ * navigates (checking the Master Controls flag first). Only explicit
+ * open/show/go-to phrasings match — questions ("what games can I play")
+ * and bare nouns fall through to the normal interpreter / AI.
+ * NOTE: the caller's chain must consult this BEFORE interpretSpokenCommand,
+ * whose generic "/open X" catch would otherwise hijack "open games" into a
+ * desktop-app launch. "phone" is deliberately NOT a noun here — device
+ * phrases belong to device-router; say "companion" for the /phone page.
+ */
+const PAGE_VERB = '(?:open|go to|take me to|show me|launch|switch to|navigate to)';
+const PAGE_DEFS = [
+  { page: '/games', label: 'Game Studio', flag: 'page.games',
+    nouns: '(?:game studio|arcade|games?)(?:\\s+(?:page|gallery|studio))?' },
+  { page: '/models', label: '3D Models', flag: 'page.models3d',
+    nouns: '(?:3-?d\\s+studio|3-?d\\s+models?|models?\\s+viewer|3-?d\\s+viewer|models)' },
+  { page: '/osint', label: 'OSINT workspace', flag: 'page.osint',
+    nouns: '(?:osint(?:\\s+(?:workspace|page|panel))?|investigation workspace)' },
+  { page: '/db', label: 'Database manager', flag: 'page.db',
+    nouns: '(?:database|db)(?:\\s+(?:page|manager))?' },
+  { page: '/phone', label: 'Phone companion', flag: 'page.phone',
+    nouns: 'companion(?:\\s+(?:app|page))?' },
+  { page: '/controls', label: 'Master Controls', flag: null,
+    nouns: '(?:master\\s+controls?|controls?(?:\\s+panel)?|control panel)' },
+  { page: '/dev', label: 'Developer page', flag: 'page.dev',
+    nouns: '(?:dev|developer)(?:\\s+(?:console|page|tools))?' },
+  { page: '/', label: 'Home', flag: null,
+    nouns: '(?:home(?:\\s+page)?|main\\s+page)' },
+];
+
+/**
+ * @param {string} text
+ * @returns {{page:string, label:string, flag:string|null} | null}
+ */
+export function parsePageNav(text) {
+  const raw = String(text || '').replace(/[.!?]+$/, '').trim();
+  if (!raw) return null;
+  const t = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (DEVICE_WORDS.test(t)) return null;
+  // Bare "home" / "take me home" (no page noun needed).
+  if (/^(?:(?:take me|go|go back|navigate)\s+)?home$/.test(t)) {
+    return { page: '/', label: 'Home', flag: null };
+  }
+  for (const p of PAGE_DEFS) {
+    const re = new RegExp(`^${PAGE_VERB}\\s+(?:the\\s+)?(?:aura\\s+)?${p.nouns}$`);
+    if (re.test(t)) return { page: p.page, label: p.label, flag: p.flag };
+  }
+  return null;
+}
+
+/* ── numbered choice follow-up ("say 1 or 2") ──────────────────────────
+ * /bored, /music and /play arm a pending choice on the app; the follow-up
+ * utterance ("one", "the second one", "cancel") is resolved here — pure,
+ * so it's unit-testable without the UI stack.
+ */
+const CHOICE_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9,
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5,
+  sixth: 6, seventh: 7, eighth: 8, ninth: 9,
+};
+
+/**
+ * @param {string} text the follow-up utterance
+ * @param {number} count how many options are armed (1–9)
+ * @returns {{kind:'pick', index:number} | {kind:'cancel'} | null}
+ */
+export function parseChoice(text, count) {
+  const n = Math.min(9, Math.max(0, Math.floor(Number(count) || 0)));
+  if (!n) return null;
+  const t = String(text || '').replace(/[.!?]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!t) return null;
+  if (/^(cancel|never\s?mind|none|stop|forget it|no thanks)$/.test(t)) return { kind: 'cancel' };
+  let pick = null;
+  const m1 = /^(?:number|option|choice)?\s*(one|two|three|four|five|six|seven|eight|nine|[1-9])$/.exec(t);
+  if (m1) {
+    const w = m1[1];
+    pick = /^\d$/.test(w) ? parseInt(w, 10) : CHOICE_WORDS[w];
+  } else {
+    const m2 = /^(?:the\s+)?(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|one|[1-9](?:st|nd|rd|th)?)(?:\s+one)?$/.exec(t);
+    if (m2) {
+      const w = m2[1];
+      pick = /^\d/.test(w) ? parseInt(w, 10) : CHOICE_WORDS[w];
+    }
+  }
+  if (pick !== null && pick >= 1 && pick <= n) return { kind: 'pick', index: pick - 1 };
+  return null;
+}
+
 /**
  * Interpret a natural-language utterance as a slash command.
  * @param {string} text
@@ -157,7 +246,43 @@ export function interpretSpokenCommand(text) {
   if (/\b(play|pause|resume)\s+(?:the\s+)?music\b/.test(t)) return '/media play';
   if (/\b(next song|next track|skip)\b/.test(t)) return '/media next';
   if (/\b(previous song|previous track|back a song)\b/.test(t)) return '/media prev';
-  if (/\bpause the (?:music|song|video)\b/.test(t)) return '/media pause';
+  if (/\bpause the (?:music|song|video)\b/.test(t)
+      || /\bstop\s+(?:the\s+)?(music|song|playback)\b/.test(t)) return '/media pause';
+
+  // ── bored? entertainment options (numbered music / games menu) ──────
+  if (/\b(i['\u2019]?m|i am)\s+(so\s+|really\s+|very\s+|feeling\s+|getting\s+)?bored\b/.test(t)
+      || /\bthis is boring\b/.test(t)
+      || /\bentertain me\b/.test(t)) return '/bored';
+
+  // ── music: web players + direct song/playlist links ─────────────────
+  // (runs AFTER the media block: bare "play music" stays /media play —
+  // resume what's playing — while vague/new/specific asks go to /music.)
+  {
+    // "play X on spotify / youtube"
+    const svc = /\bplay\s+(.{2,60}?)\s+on\s+(youtube|yt music|spotify)\b/i.exec(t);
+    if (svc && svc[1].trim()) return `/music ${svc[1].trim()} on ${svc[2].trim()}`;
+    // "open youtube music / spotify" (else the /open catch launches an app)
+    const mo = /^(?:open|launch|start)\s+(?:the\s+)?(youtube music|yt music|spotify)(?:\s+(?:app|website))?$/.exec(t);
+    if (mo) return `/music open ${/spotify/.test(mo[1]) ? 'spotify' : 'youtube'}`;
+    // vague "put something on" → options card
+    if (/\bplay\s+(some|me some)\s+music\b/.test(t)
+        || /\bplay\s+(?:me\s+)?a\s+song\b/.test(t)
+        || /\b(put|stick|throw)\s+on\s+(some\s+)?music\b/.test(t)
+        || /\b(wanna|want to)\s+(listen to|hear)\s+(some\s+)?music\b/.test(t)
+        || /\blisten to\s+(some\s+)?music\b/.test(t)) return '/music';
+    // specific track / playlist / artist
+    const pl = /\bplay\s+(?:my\s+)?(.+?)\s+playlist\b/i.exec(t);
+    if (pl && pl[1].trim() && !/^(?:a|the)$/.test(pl[1].trim())) {
+      return `/music ${pl[1].trim()} playlist`;
+    }
+    const sg = /\bplay\s+(?:the\s+)?song\s+(.+)$/i.exec(t);
+    if (sg && sg[1].trim()) return `/music ${sg[1].trim()}`;
+    const by = /\bplay\s+(.+?)\s+by\s+(.+)$/i.exec(t);
+    if (by && by[1].trim() && by[2].trim()
+        && !/\bgames?\b/i.test(`${by[1]} ${by[2]}`)) {
+      return `/music ${by[1].trim()} by ${by[2].trim()}`;
+    }
+  }
 
   // ── volume ──────────────────────────────────────────────────────────
   {
@@ -303,4 +428,4 @@ export function classifyLivePrompt(text) {
   return { kind: 'ask', query: raw };
 }
 
-export default { interpretSpokenCommand, classifyLivePrompt, parseLiveNav };
+export default { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice };

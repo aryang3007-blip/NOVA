@@ -7,7 +7,7 @@
  *
  *   node tests/test-command-interpreter.mjs
  */
-import { interpretSpokenCommand, classifyLivePrompt, parseLiveNav } from '../js/voice/command-interpreter.js';
+import { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice } from '../js/voice/command-interpreter.js';
 
 let P = 0, F = 0;
 const ok = (n, c, d = '') => {
@@ -132,6 +132,69 @@ sec('parseLiveNav — open /screen by voice');
   ok('"go to live tv" → NOT nav (conversation)', nav('go to live tv') === null);
   ok('"open live on my phone" → NOT nav (device)', nav('open live on my phone') === null);
   ok('"live" alone → NOT nav', nav('live') === null);
+}
+
+sec('Bored + music — entertainment intents');
+ok('"i am bored" → /bored', cmd('i am bored') === '/bored', cmd('i am bored'));
+ok('"i\'m so bored" → /bored', cmd("i'm so bored") === '/bored', cmd("i'm so bored"));
+ok('"this is boring" → /bored', cmd('this is boring') === '/bored', cmd('this is boring'));
+ok('"entertain me" → /bored', cmd('entertain me') === '/bored', cmd('entertain me'));
+ok('"play some music" → /music', cmd('play some music') === '/music', cmd('play some music'));
+ok('"put on some music" → /music', cmd('put on some music') === '/music', cmd('put on some music'));
+ok('"i want to listen to music" → /music',
+   cmd('i want to listen to music') === '/music', cmd('i want to listen to music'));
+ok('"play despacito by luis fonsi" → /music query',
+   cmd('play despacito by luis fonsi') === '/music despacito by luis fonsi', cmd('play despacito by luis fonsi'));
+ok('"play the song bohemian rhapsody" → /music query',
+   cmd('play the song bohemian rhapsody') === '/music bohemian rhapsody', cmd('play the song bohemian rhapsody'));
+ok('"play my workout playlist" → /music playlist query',
+   cmd('play my workout playlist') === '/music workout playlist', cmd('play my workout playlist'));
+ok('"play lean on on spotify" → /music … on spotify',
+   cmd('play lean on on spotify') === '/music lean on on spotify', cmd('play lean on on spotify'));
+ok('"open spotify" → /music open spotify (not a desktop app)',
+   cmd('open spotify') === '/music open spotify', cmd('open spotify'));
+ok('"open youtube music" → /music open youtube',
+   cmd('open youtube music') === '/music open youtube', cmd('open youtube music'));
+ok('"stop the music" → /media pause', cmd('stop the music') === '/media pause', cmd('stop the music'));
+ok('"play music" STAYS /media play (resume)', cmd('play music') === '/media play', cmd('play music'));
+ok('"i wanna play some game" STAYS /play', cmd('i wanna play some game') === '/play', cmd('i wanna play some game'));
+ok('"is this song boring?" stays conversation (question, not the bored combo)',
+   cmd('is this song boring') === null, cmd('is this song boring'));
+
+sec('parsePageNav — every AURA page by voice');
+{
+  const pg = (t) => parsePageNav(t)?.page ?? null;
+  ok('"open games" → /games', pg('open games') === '/games', pg('open games'));
+  ok('"take me to the arcade" → /games', pg('take me to the arcade') === '/games');
+  ok('"open the 3d models" → /models', pg('open the 3d models') === '/models', pg('open the 3d models'));
+  ok('"take me to the 3d studio" → /models', pg('take me to the 3d studio') === '/models');
+  ok('"open osint" → /osint', pg('open osint') === '/osint');
+  ok('"open the database" → /db', pg('open the database') === '/db');
+  ok('"open the companion" → /phone', pg('open the companion') === '/phone', pg('open the companion'));
+  ok('"open master controls" → /controls', pg('open master controls') === '/controls');
+  ok('"open the dev console" → /dev', pg('open the dev console') === '/dev');
+  ok('"go home" → /', pg('go home') === '/', pg('go home'));
+  ok('"what games can i play" → NOT nav (question → /play via interpreter)',
+     pg('what games can i play') === null);
+  ok('"open games on my phone" → NOT nav (device)', pg('open games on my phone') === null);
+  ok('"open whatsapp" → NOT nav (desktop app)', pg('open whatsapp') === null);
+  ok('"investigate this email" → NOT nav (osint query, no open verb)',
+     pg('investigate this email') === null);
+}
+
+sec('parseChoice — numbered follow-ups');
+{
+  const ch = (t, n) => parseChoice(t, n);
+  ok('"one" → pick 0', ch('one', 2)?.kind === 'pick' && ch('one', 2)?.index === 0);
+  ok('"2" → pick 1', ch('2', 2)?.index === 1);
+  ok('"number two" → pick 1', ch('number two', 3)?.index === 1);
+  ok('"the second one" → pick 1', ch('the second one', 3)?.index === 1);
+  ok('"3rd" → pick 2', ch('3rd', 3)?.index === 2);
+  ok('"cancel" → cancel', ch('cancel', 2)?.kind === 'cancel');
+  ok('"never mind" → cancel', ch('never mind', 2)?.kind === 'cancel');
+  ok('"5" with 2 options → null (out of range)', ch('5', 2) === null);
+  ok('"play music" → null (a real command, not a number)', ch('play music', 2) === null);
+  ok('count 0 → null', ch('one', 0) === null);
 }
 
 console.log(`\n${'─'.repeat(56)}\n  PASS ${P}\tFAIL ${F}`);
