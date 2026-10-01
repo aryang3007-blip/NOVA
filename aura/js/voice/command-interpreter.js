@@ -92,6 +92,123 @@ export function parsePageNav(text) {
   return null;
 }
 
+/* ── Game Studio template recognition ("snake" → snake, instantly) ────
+ * Pure keyword map over the built-in templates (snake, pong, breakout,
+ * flap, memory, tictactoe, mines). /play and /gamegen call this: a KNOWN
+ * template builds instantly via game_create (no LLM wait); anything else
+ * ("tetris", "a zombie racing game") goes to AI generation. Unknown words
+ * MUST return null — never guess a template.
+ */
+const GAME_TEMPLATE_RX = [
+  { id: 'snake', rx: /\bsnakes?\b/i },
+  { id: 'pong', rx: /\bpongs?\b/i },
+  { id: 'breakout', rx: /\bbreak[\s-]?out\b|\bbricks?\b/i },
+  { id: 'flap', rx: /\bflappy\b|\bflap\b|\bbird\b/i },
+  { id: 'memory', rx: /\bmemory\b|\bmatch(?:ing|ed)?\s+pairs\b|\bpairs\b/i },
+  { id: 'tictactoe', rx: /\btic[\s-]?tac(?:[\s-]?toe)?\b|\bnoughts\b|\bnaughts\b/i },
+  { id: 'mines', rx: /\bmines?weeper\b|\bmines\b/i },
+];
+
+/**
+ * @param {string} text
+ * @returns {string|null} template id or null
+ */
+export function matchGameTemplate(text) {
+  const t = String(text || '');
+  if (!t.trim()) return null;
+  for (const { id, rx } of GAME_TEMPLATE_RX) {
+    if (rx.test(t)) return id;
+  }
+  return null;
+}
+
+/**
+ * Pull the game idea out of a create/make/build/generate utterance.
+ * "create me a snake game" → "snake"; "create a game about racing" →
+ * "racing"; "create a game" → "". Pure.
+ * @param {string} text lowercased utterance
+ * @returns {string} the idea (may be '')
+ */
+export function extractGameIdea(text) {
+  let rest = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim()
+    .replace(/^(please\s+)?(can you\s+|could you\s+)?(create|make|build|generate)\s+/, '')
+    .replace(/^(me\s+|us\s+|a\s+|an\s+|another\s+|new\s+|my\s+|the\s+)+/, '');
+  if (/^games?$/.test(rest)) return '';
+  let m = /^(.*\S)\s+games?$/.exec(rest);
+  if (m) return m[1].trim();
+  m = /^games?\s+(.*\S)$/.exec(rest);
+  if (m) return m[1].replace(/^(about|of|like|called|named|where|with)\s+/, '').trim();
+  return rest;
+}
+
+/* ── OSINT target inference ("investigate X" → class + type) ──────────
+ * Pure sorter for voice targets. Single tokens sort by shape (email, IP,
+ * URL, domain, else handle); multi-word text is a CLAIM for claim_verify.
+ * The server scope gate still rules (refusals, ownership, attestation) —
+ * this only picks the bucket; /osint passes the verdict through honestly.
+ */
+/**
+ * @param {string} text
+ * @returns {{targetClass:string, targetType:string, target:string} | null}
+ */
+export function inferOsintTarget(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) {
+    return { targetClass: 'self_audit', targetType: 'email', target: t };
+  }
+  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(t)) {
+    return { targetClass: 'entity_infra', targetType: 'ip', target: t };
+  }
+  if (/^https?:\/\//i.test(t)) {
+    return { targetClass: 'entity_infra', targetType: 'url', target: t };
+  }
+  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(t)) {
+    return { targetClass: 'entity_infra', targetType: 'domain', target: t };
+  }
+  if (/^\S+$/.test(t)) {
+    return { targetClass: 'entity_infra', targetType: 'handle', target: t };
+  }
+  return { targetClass: 'claim_verify', targetType: 'claim_text', target: t };
+}
+
+/* ── feature flags by voice ("turn off the games page") ───────────────
+ * Pure: resolves to a /flag slash command or null. Same page nouns as
+ * parsePageNav; device phrases stay with device-router ("phone" never
+ * matches — say "companion"). Master Controls is protected server-side,
+ * so "turn off controls" answers honestly ("locked") instead of working.
+ */
+const FLAG_NOUNS = [
+  { id: 'games', rx: /^(?:the\s+|aura\s+)?(?:game studio|arcade|games?)(?:\s+(?:page|gallery|studio))?$/ },
+  { id: 'models', rx: /^(?:the\s+|aura\s+)?(?:3-?d\s+studio|3-?d\s+models?|models?\s+viewer|3-?d\s+viewer|models)$/ },
+  { id: 'osint', rx: /^(?:the\s+|aura\s+)?(?:osint(?:\s+(?:workspace|page|panel))?|investigation workspace)$/ },
+  { id: 'db', rx: /^(?:the\s+|my\s+)?(?:database|db)(?:\s+(?:page|manager))?$/ },
+  { id: 'phone', rx: /^(?:the\s+)?companion(?:\s+(?:app|page))?$/ },
+  { id: 'dev', rx: /^(?:the\s+)?(?:dev|developer)(?:\s+(?:console|page|tools))?$/ },
+  { id: 'live', rx: /^(?:the\s+|aura\s+)?live\s+(screen|view|page|panel)$/ },
+  { id: 'controls', rx: /^(?:the\s+)?(?:master\s+controls?|controls?(?:\s+panel)?|control panel)$/ },
+];
+
+/**
+ * @param {string} text
+ * @returns {string|null} `/flag on|off <page>` or null
+ */
+export function parseFlagVoice(text) {
+  const raw = String(text || '').replace(/[.!?]+$/, '').trim();
+  if (!raw) return null;
+  const t = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (DEVICE_WORDS.test(t)) return null;
+  const m = /^(?:turn|switch)\s+(on|off)\s+(.+)$/.exec(t)
+    || /^(enable|disable)\s+(.+)$/.exec(t);
+  if (!m) return null;
+  const on = /^(on|enable)$/.test(m[1]);
+  const noun = m[2].trim();
+  for (const f of FLAG_NOUNS) {
+    if (f.rx.test(noun)) return `/flag ${on ? 'on' : 'off'} ${f.id}`;
+  }
+  return null;
+}
+
 /* ── numbered choice follow-up ("say 1 or 2") ──────────────────────────
  * /bored, /music and /play arm a pending choice on the app; the follow-up
  * utterance ("one", "the second one", "cancel") is resolved here — pure,
@@ -225,6 +342,18 @@ export function interpretSpokenCommand(text) {
   if (/\b(export|download)\s+(?:the\s+)?(?:conversation|chat|transcript)\b/.test(t)
       || t === 'export chat') return '/export';
 
+  // ── database (backup snapshots, status) ─────────────────────────────
+  {
+    if (/^(?:please\s+)?(?:back\s*up|backup)\s+(?:the\s+|my\s+)?(database|db|data)$/.test(t)) {
+      return '/db backup';
+    }
+    if (/^(?:database|db)\s+status$/.test(t)
+        || /^how\s+big\s+is\s+(?:the\s+)?(database|db)$/.test(t)
+        || /^(?:show|check|get)\s+(?:the\s+|my\s+)?(?:database|db)\s+(?:status|size|info)$/.test(t)) {
+      return '/db status';
+    }
+  }
+
   // ── diagnostics ─────────────────────────────────────────────────────
   if (/\b(self[- ]?test|run diagnostics|system check|check the system)\b/.test(t)
       || t === 'selftest') return '/selftest';
@@ -239,6 +368,22 @@ export function interpretSpokenCommand(text) {
     const m = /\bweather\b(?:\s+(?:in|for)\s+(.+))?$/i.exec(raw);
     if (m) return `/weather ${(m[1] || '').trim()}`.trim();
   }
+  // ── osint (reuse the workspace pipeline; scope gate still rules) ────
+  {
+    if (/^(?:osint|investigation)(?:\s+run)?\s+status$/.test(t)
+        || /^(?:show|check|get)\s+(?:my\s+)?(?:osint|investigation)\s+(?:runs|status)$/.test(t)) {
+      return '/osint status';
+    }
+    const v = /^(?:verify|fact[\s-]?check)\s+(.+)$/.exec(t);
+    if (v && v[1].trim()) return `/osint verify ${v[1].trim()}`;
+    const inv = /^(?:investigate|look into|dig into)\s+(.+)$/.exec(t)
+      || /^(?:run\s+)?osint\s+on\s+(.+)$/.exec(t);
+    if (inv && inv[1].trim()) {
+      const tgt = inv[1].trim().replace(/^(the|a|an|my)\s+/, '');
+      if (tgt) return `/osint ${tgt}`;
+    }
+  }
+
   if (/\btech news\b/.test(t)) return '/news tech';
   if (/\b(?:show me|what's|whats|get|read)\s+the\s+news\b/.test(t) || t === 'news' || t === 'news now') return '/news';
 
@@ -247,7 +392,9 @@ export function interpretSpokenCommand(text) {
   if (/\b(next song|next track|skip)\b/.test(t)) return '/media next';
   if (/\b(previous song|previous track|back a song)\b/.test(t)) return '/media prev';
   if (/\bpause the (?:music|song|video)\b/.test(t)
-      || /\bstop\s+(?:the\s+)?(music|song|playback)\b/.test(t)) return '/media pause';
+      || /\bstop\s+(?:the\s+)?(music|song|playback)\b/.test(t)
+      || /^(turn|switch)\s+off\s+(?:the\s+)?(music|song|playback)$/.test(t)) return '/media pause';
+  if (/^(turn|switch)\s+on\s+(?:the\s+)?(music|song)$/.test(t)) return '/media play';
 
   // ── bored? entertainment options (numbered music / games menu) ──────
   if (/\b(i['\u2019]?m|i am)\s+(so\s+|really\s+|very\s+|feeling\s+|getting\s+)?bored\b/.test(t)
@@ -266,6 +413,7 @@ export function interpretSpokenCommand(text) {
     if (mo) return `/music open ${/spotify/.test(mo[1]) ? 'spotify' : 'youtube'}`;
     // vague "put something on" → options card
     if (/\bplay\s+(some|me some)\s+music\b/.test(t)
+        || /\bplay\s+[a-z]+\s+music\b/.test(t)
         || /\bplay\s+(?:me\s+)?a\s+song\b/.test(t)
         || /\b(put|stick|throw)\s+on\s+(some\s+)?music\b/.test(t)
         || /\b(wanna|want to)\s+(listen to|hear)\s+(some\s+)?music\b/.test(t)
@@ -282,6 +430,48 @@ export function interpretSpokenCommand(text) {
         && !/\bgames?\b/i.test(`${by[1]} ${by[2]}`)) {
       return `/music ${by[1].trim()} by ${by[2].trim()}`;
     }
+  }
+
+  // ── chat mini-games (rock-paper-scissors, guess, hangman…) ─────────
+  // Sessions live server-side (/cap rps|guess|hangman|wordle|trivia); the
+  // one-word continuations (guess 50, letter E…) only match exact shapes so
+  // ordinary conversation ("guess what", "answer the door") never routes.
+  {
+    const rpsMove = /^(?:lets\s+play\s+|let us\s+play\s+|play\s+|throw\s+|choose\s+|i\s+(?:play|choose|pick)\s+)(rock|paper|scissors)$/.exec(t);
+    if (rpsMove) return `/cap rps ${rpsMove[1]}`;
+    if (/^(?:lets\s+play\s+|let us\s+play\s+)?rock[\s-]+paper[\s-]+scissors?(?:\s+game)?$/.test(t)) return '/cap rps';
+    if (/^(?:play\s+)?(guess the number|number guessing|guessing game|guess)$/.test(t)
+        || /\bplay\s+(?:a\s+)?(?:number\s+)?guessing\s+game\b/.test(t)) return '/cap guess';
+    const gnum = /^guess\s+(\d{1,4})$/.exec(t);
+    if (gnum) return `/cap guess ${gnum[1]}`;
+    if (/^(hangman|play hangman|lets play hangman)$/.test(t)) return '/cap hangman';
+    const let1 = /^letter\s+([a-z])$/.exec(t);
+    if (let1) return `/cap hangman ${let1[1]}`;
+    if (/^(wordle|play wordle|lets play wordle)$/.test(t)) return '/cap wordle';
+    const w5 = /^word\s+([a-z]{5})$/.exec(t);
+    if (w5) return `/cap wordle ${w5[1]}`;
+    if (/^(trivia|play trivia|lets play trivia|quiz me)$/.test(t)) return '/cap trivia';
+    const ans = /^answer\s+(true|false|yes|no|t|f)$/.exec(t);
+    if (ans) return `/cap trivia ${ans[1]}`;
+  }
+
+  // ── Game Studio: play a built-in, or create/generate ────────────────
+  // "play snake" finds-or-builds instantly; create/make/build/generate
+  // routes to /gamegen (instant template when recognised, AI generation
+  // otherwise). Requires the word "game" or a known template — "make me a
+  // sandwich" stays conversation.
+  {
+    if (/\bsurprise me\b.{0,20}\bgames?\b/.test(t)
+        || /\b(give me|start|play|make me)\s+(a\s+)?(random|any)\s+games?\b/.test(t)) {
+      if (!/^(what|which|how|are|is|do|any)\b/.test(t)) return '/gamegen surprise';
+    }
+    const cv = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:create|make|build|generate)\s+(.+)$/.exec(t);
+    if (cv && (/\bgames?\b/.test(cv[1]) || matchGameTemplate(cv[1]))) {
+      const idea = extractGameIdea(t);
+      return idea ? `/gamegen ${idea}` : '/gamegen';
+    }
+    const pg = /^play\s+(.+)$/.exec(t);
+    if (pg && matchGameTemplate(pg[1])) return `/play ${pg[1].trim()}`;
   }
 
   // ── volume ──────────────────────────────────────────────────────────
@@ -336,6 +526,14 @@ export function interpretSpokenCommand(text) {
         if (q) return `/3d ${q}`;
       }
     }
+  }
+
+  // ── my 3d models (list what the studio built) ───────────────────────
+  {
+    if (/^(?:list|show)\s+(?:my\s+)?3-?d\s+models?$/.test(t)
+        || /^my\s+3-?d\s+models?$/.test(t)
+        || /^what\s+3-?d\s+models?\s+do\s+i\s+have$/.test(t)
+        || /^3-?d\s+models?\s+list$/.test(t)) return '/3d list';
   }
 
   // ── open an app / URL (desktop — device words already guarded) ──────
@@ -428,4 +626,4 @@ export function classifyLivePrompt(text) {
   return { kind: 'ask', query: raw };
 }
 
-export default { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice };
+export default { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice, parseFlagVoice, matchGameTemplate, extractGameIdea, inferOsintTarget };

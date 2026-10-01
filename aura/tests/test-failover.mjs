@@ -11,6 +11,7 @@
  *   node tests/test-failover.mjs
  */
 import { buildChain, runChain, classifyModelError, applyPenalty,
+         hasUsableTier, runWithMainFallback,
          OVERLOAD_PENALTY_MS, OR_TEXT_MODEL } from '../js/ai/failover.js';
 import { VISION_DEFAULTS } from '../js/ai/providers.js';
 
@@ -209,6 +210,105 @@ sec('RUN: lone tier + quota keeps one patient retry (nowhere else to go)');
     sleepFn: async () => { slept++; }, onPenalty: () => {},
   });
   ok('waits once then recovers', r.ok && r.text === 'recovered' && slept === 1, `slept ${slept}x`);
+}
+
+sec('CONTAINER: fallback chain (tiers 2+) + usability gate');
+{
+  const cfg = fakeCfg({ gemini: 'gk', openrouter: 'ok' });
+  const full = buildChain({ provider: 'gemini', model: 'gemini-3.8-flash', images: true, cfg });
+  const fb = buildChain({ provider: 'gemini', model: 'gemini-3.8-flash', images: true, cfg, includeTier1: false });
+  ok('default chain still leads with tier 1', full[0]?.tier === 1, `tier ${full[0]?.tier}`);
+  ok('container chain has NO tier-1 entries', fb.every((t) => t.tier !== 1), fb.map((t) => t.tier).join(','));
+  ok('container chain keeps tier 2 + tier 3',
+     fb.some((t) => t.tier === 2) && fb.some((t) => t.tier === 3),
+     fb.map((t) => `t${t.tier}:${t.provider}`).join(' '));
+  ok('keyed tier is usable', hasUsableTier([{ provider: 'gemini', model: 'm', tier: 2, key: 'gk' }]));
+  ok('keyless cloud tier is NOT usable',
+     !hasUsableTier([{ provider: 'openai', model: 'm', tier: 2, key: '' }]));
+  ok('ollama tier is usable without a key',
+     hasUsableTier([{ provider: 'ollama', model: 'm', tier: 4, key: undefined }]));
+  ok('empty chain is not usable', !hasUsableTier([]));
+  ok('skipped tiers do not count',
+     !hasUsableTier([{ provider: 'gemini', model: 'm', tier: 2, key: 'gk', skip: true }]));
+}
+
+sec('RUN: a throwing validator skips the tier, never kills the box');
+{
+  const chain = [{ provider: 'gemini', model: 'a', tier: 1 }, { provider: 'gemini', model: 'b', tier: 2 }];
+  const r = await runChain(chain.map((t) => ({ ...t })), {
+    call: (t) => genOk(`text-from-${t.model}`),
+    validate: (text) => { if (text.includes('-a')) throw new Error('weird json'); return true; },
+    onPenalty: () => {},
+  });
+  ok('throwing validate → tier skipped, next runs', r.ok && r.text === 'text-from-b', r.text);
+}
+
+sec('CONTAINER: main first → box → main last');
+{
+  const fbChain = [{ provider: 'openrouter', model: 'm2', tier: 2, key: 'ok' }];
+  // 1. Main succeeds → box untouched.
+  let boxCalls = 0, mainCalls = 0;
+  let r = await runWithMainFallback({
+    main: async (signal) => { mainCalls++; return 'main-says-hi'; },
+    chain: fbChain, onPenalty: () => {},
+    call: () => { boxCalls++; return genOk('box'); },
+  });
+  ok('main success returns tier 1, box never runs',
+     r.ok && r.text === 'main-says-hi' && r.tier === 1 && r.mainAttempt === 1 && boxCalls === 0,
+     `box ${boxCalls}x`);
+  // 2. Main 503s → box runs tier 2.
+  boxCalls = 0; mainCalls = 0;
+  r = await runWithMainFallback({
+    main: async () => { mainCalls++; throw E503(); },
+    chain: fbChain, onPenalty: () => {},
+    call: () => { boxCalls++; return genOk('box-saved-it'); },
+  });
+  ok('main 503 → box tier 2 runs it',
+     r.ok && r.text === 'box-saved-it' && r.tier === 2 && mainCalls === 1 && boxCalls === 1,
+     `main ${mainCalls}x box ${boxCalls}x`);
+  // 3. Main fails + nothing usable → box skipped, main retried (final word).
+  boxCalls = 0; mainCalls = 0;
+  r = await runWithMainFallback({
+    main: async () => { mainCalls++; return mainCalls === 1 ? (() => { throw E503(); })() : 'recovered'; },
+    chain: [{ provider: 'openai', model: 'm', tier: 2, key: '' }], onPenalty: () => {},
+    call: () => { boxCalls++; return genOk('box'); },
+  });
+  ok('no usable tier → box skipped, final main retry wins',
+     r.ok && r.text === 'recovered' && r.mainAttempt === 2 && boxCalls === 0 && mainCalls === 2,
+     `main ${mainCalls}x box ${boxCalls}x`);
+  // 4. Everything fails → one honest message naming all three phases.
+  mainCalls = 0;
+  r = await runWithMainFallback({
+    main: async () => { mainCalls++; throw E503(); },
+    chain: fbChain, onPenalty: () => {},
+    call: () => genFail(E503()),
+  });
+  ok('total failure names main + box + final retry',
+     !r.ok && /Main pipeline failed/.test(r.message) && /Fallback box/.test(r.message)
+     && /Final retry/.test(r.message) && mainCalls === 2,
+     r.message.slice(0, 120));
+  // 5. Main signals: abort-capable + timed.
+  let sawSignal = null;
+  r = await runWithMainFallback({
+    main: async (signal) => { sawSignal = signal; return 'ok'; },
+    chain: [], onPenalty: () => {}, call: () => genOk('x'),
+  });
+  ok('main receives an abort signal + ms timings',
+     sawSignal instanceof AbortSignal && typeof r.ms === 'number', `ms=${r.ms}`);
+  // 6. Main empty/unusable → box, not instant death.
+  r = await runWithMainFallback({
+    main: async () => '   ',
+    chain: fbChain, onPenalty: () => {},
+    call: () => genOk('box-after-empty'),
+  });
+  ok('main empty → box runs', r.ok && r.text === 'box-after-empty', r.text);
+  r = await runWithMainFallback({
+    main: async () => 'not-json',
+    chain: fbChain, onPenalty: () => {},
+    call: () => genOk('{"good":true}'),
+    validate: (t) => t.startsWith('{'),
+  });
+  ok('main unusable → box runs', r.ok && r.text === '{"good":true}', r.text);
 }
 
 console.log(`\ntest-failover: ${P} passed, ${F} failed`);

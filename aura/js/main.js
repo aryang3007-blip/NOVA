@@ -55,7 +55,7 @@ import { FOLLOWUP_WINDOW_MS, REARM_DELAY_MS, shouldRearmCommander, followupOpen 
 import { openFeature } from './features/launcher.js';
 import { parseFeatureIntent } from './features/intent.js';
 import { parseDeviceVoiceIntent } from './ai/device-router.js';
-import { interpretSpokenCommand, parseLiveNav, parsePageNav, parseChoice } from './voice/command-interpreter.js';
+import { interpretSpokenCommand, parseLiveNav, parsePageNav, parseChoice, parseFlagVoice } from './voice/command-interpreter.js';
 import { InteractionManager, DWELL_EV } from './vision/interaction-manager.js';
 import { TraceView } from './ui/trace-view.js';
 
@@ -3610,6 +3610,15 @@ class AuraApp {
         },
         () => { window.location.href = pg.page; },
       );
+      return true;
+    }
+
+    // Feature flags by voice ("turn off the games page") — before the
+    // generic interpreter so page nouns resolve to /flag, not chatter.
+    const fl = parseFlagVoice(text);
+    if (fl) {
+      this.pushSystemMessage(`🗣 understood — running \`${fl}\``);
+      this.ai.send(fl);
       return true;
     }
 

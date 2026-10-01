@@ -1,9 +1,33 @@
 {
- "version": "1.15.0",
- "codename": "Say It, Play It",
+ "version": "1.16.0",
+ "codename": "Voice Runs Everything",
  "date": "2026-10-01",
- "assertions": 4246,
+ "assertions": 4323,
  "releases": [
+  {
+   "version": "1.16.0",
+   "codename": "Voice Runs Everything",
+   "date": "2026-10-01",
+   "headline": "The /screen failover box is containerized (main pipeline first AND last), and every new page takes voice commands.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**Failover containerized (main → box → main).** Both agents now call `runWithMainFallback`: the MAIN pipeline (your model + your key) always runs first; the box only fills the middle with tiers 2+, and only when `hasUsableTier()` says a tier can run (no other keys + no local model → skipped instantly with a trace note instead of failing slowly); then the main pipeline runs AGAIN as the final word, since transient 503s often clear. Total-failure messages name all three phases with ms timings. Also hardened: a throwing validator skips its tier instead of killing the box, and the screen reader's tier fallback can't hit a null provider."
+    },
+    {
+     "kind": "feature",
+     "text": "**Games by voice, names first, generation last.** \"I wanna play a game\" still talks back with names — but \"play snake\" now finds-or-builds instantly, \"create/make/build me a ___ game\" routes to `/gamegen` (known templates like snake/tic-tac-toe build instantly via `matchGameTemplate`; novel ideas generate via local AI with a spoken \"creating your game\" heads-up, then a toast + popup card with Play links when done; \"surprise me\" builds a random instant classic). With nothing installed, `/play` offers generation as the LAST resort. Chat mini-games too: \"play rock\", \"guess 50\", \"letter E\", \"word CRANE\", \"answer true\", \"quiz me\" → `/cap rps/guess/hangman/wordle/trivia` sessions."
+    },
+    {
+     "kind": "feature",
+     "text": "**OSINT, DB, 3D and flags by voice.** \"Investigate example.com / look into X / osint on X\" → `/osint` (target auto-sorted by `inferOsintTarget`, same pipeline + scope gate as the workspace — refusals pass through verbatim); \"verify <claim>\" → claim check; \"osint status\" lists runs. \"Backup the database / how big is the database\" → `/db status|backup`. \"My 3D models\" → `/3d list`. \"Turn off the games page / enable the companion\" → `/flag` (Master Controls answers \"locked\", honestly)."
+    },
+    {
+     "kind": "note",
+     "text": "Suites +77: interpreter 170/170, failover 51/51, module-parse gate 125/125. New-command backends verified live over HTTP (game create/list/delete, model list, osint create/cancel/delete, db status/backup)."
+    }
+   ]
+  },
   {
    "version": "1.15.0",
    "codename": "Say It, Play It",

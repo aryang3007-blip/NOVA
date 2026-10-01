@@ -30,6 +30,14 @@
  *            wait+retry — when there is nowhere to go, waiting beats dying.
  *   timeout/empty/unusable reply → next tier.
  *
+ * NOTHING CALLS THIS BOX FIRST. The agents run the MAIN pipeline — the
+ * user's chosen model on the user's chosen key — before AND after the box
+ * (see runWithMainFallback): main attempt → fallback container (tiers 2+,
+ * only when a tier can actually run) → main attempt again as the final
+ * word. The box is a container, not the pipeline: with no other keys it
+ * skips instantly instead of failing slowly, and transient 503s get a
+ * final direct retry on the key the user actually has.
+ *
  * Nothing here waits except that lone single-tier quota retry. Worst case
  * is bounded by TIER_TIMEOUT_MS per tier; the explicit-error case — the
  * 503 the user kept hitting — resolves in milliseconds-to-seconds.
@@ -86,7 +94,7 @@ export function classifyModelError(err, aborted = false) {
  * @param {object} [o.cfg]     config seam (default: live config)
  * @returns {Array<{provider:string, model:string, tier:number, key:string|undefined}>}
  */
-export function buildChain({ provider, model, images = false, localModel = '', cfg = config } = {}) {
+export function buildChain({ provider, model, images = false, localModel = '', cfg = config, includeTier1 = true } = {}) {
   const P = provider, M = model;
   const chain = [];
   const seen = new Set();
@@ -99,8 +107,9 @@ export function buildChain({ provider, model, images = false, localModel = '', c
                  key: p?.needsKey ? cfg?.getKey?.(p.id) : undefined });
   };
 
-  // Tier 1 — the user's selection. Unconditional.
-  push(P, M, 1);
+  // Tier 1 — the user's selection. Unconditional (unless the caller runs it
+  // as the main pipeline and wants the fallback-container chain only).
+  if (includeTier1) push(P, M, 1);
 
   // Tier 2 — the smart chain: other keyed backends, OpenRouter preferred.
   const bench = cfg?.get?.('visionBench') || {};
@@ -182,6 +191,24 @@ const SHORT_WHY = {
 };
 
 /**
+ * Can ANY tier in this chain actually run? A tier is usable when its
+ * provider needs no key (local Ollama) or a key was resolved for it.
+ * The orchestrator skips the whole box on false — with no other keys a
+ * fallback run would only fail slowly, so it fails (skips) instantly.
+ * @param {Array} chain
+ * @returns {boolean}
+ */
+export function hasUsableTier(chain) {
+  for (const t of chain || []) {
+    if (!t || t.skip) continue;
+    const p = getProvider(t.provider);
+    if (!p) continue;
+    if (!p.needsKey || t.key) return true;
+  }
+  return false;
+}
+
+/**
  * Run the chain. Each tier gets a fresh stream + its own timeout; explicit
  * errors skip INSTANTLY (no sleeping — speed is the point).
  *
@@ -221,10 +248,16 @@ export async function runChain(chain, { call, validate = null, timeoutMs = TIER_
         trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'replied empty — next backend…');
         continue;
       }
-      if (validate && !validate(text)) {
-        tried.push({ ...t, why: 'unusable' });
-        trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'reply unusable — next backend…');
-        continue;
+      if (validate) {
+        // A validator that THROWS on weird text must not kill the box —
+        // that tier is simply unusable, like a failed check.
+        let good = false;
+        try { good = !!validate(text); } catch { good = false; }
+        if (!good) {
+          tried.push({ ...t, why: 'unusable' });
+          trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'reply unusable — next backend…');
+          continue;
+        }
       }
       if (t.tier > 1) {
         trace?.info?.('Failover', `${label} ran via Tier ${t.tier} ${t.provider}:${t.model} `
@@ -268,6 +301,94 @@ export async function runChain(chain, { call, validate = null, timeoutMs = TIER_
            message: `All ${tried.length} backend(s) failed (${path}).${tail ? ` Last: ${tail}` : ''}` };
 }
 
+/**
+ * THE CONTAINER ENTRY POINT. Both agents call this instead of runChain.
+ *
+ *   1. MAIN pipeline first: `main(signal)` — the user's chosen model on the
+ *      user's chosen key, one direct timeout-bounded attempt.
+ *   2. FALLBACK box: `chain` (tiers 2+, built with includeTier1:false) —
+ *      but ONLY when hasUsableTier() says a tier can run. No other keys
+ *      and no local model → skipped instantly with a trace note.
+ *   3. MAIN pipeline again: transient 503s often clear within seconds, and
+ *      the user's own key is the final word — not the box.
+ *
+ * @param {object} o
+ * @param {Function} o.main async (signal) => full reply text (throws on error)
+ * @param {Array} [o.chain] fallback-container chain (tier-1 entries ignored)
+ * @param {Function} o.call box tier streams (same contract as runChain)
+ * @param {Function} [o.validate] (text) => usable?
+ * @param {number} [o.timeoutMs]
+ * @param {object} [o.trace] ({info,fail})
+ * @param {string} [o.label]
+ * @param {Function} [o.onPenalty]
+ * @param {Function} [o.sleepFn]
+ * @returns {Promise<{ok, text?, provider?, model?, tier?, mainAttempt?,
+ *          ms?, tried, message?}>}
+ */
+export async function runWithMainFallback({ main, chain = [], call, validate = null,
+    timeoutMs = TIER_TIMEOUT_MS, trace = null, label = 'model',
+    onPenalty = null, sleepFn = sleep } = {}) {
+  const t00 = Date.now();
+  const tried = [];
+  const attemptMain = async () => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const t0 = Date.now();
+    try {
+      const text = String(await main(ctl.signal) ?? '');
+      clearTimeout(timer);
+      if (!text.trim()) return { ok: false, why: 'empty', ms: Date.now() - t0 };
+      if (validate) {
+        let good = false;
+        try { good = !!validate(text); } catch { good = false; }
+        if (!good) return { ok: false, why: 'unusable', ms: Date.now() - t0 };
+      }
+      return { ok: true, text: text.trim(), ms: Date.now() - t0 };
+    } catch (err) {
+      clearTimeout(timer);
+      return { ok: false, why: classifyModelError(err, ctl.signal.aborted),
+               ms: Date.now() - t0, err };
+    }
+  };
+
+  // 1 — the main pipeline. Always first, always the user's own key.
+  const m1 = await attemptMain();
+  if (m1.ok) return { ok: true, text: m1.text, tier: 1, mainAttempt: 1, ms: m1.ms, tried };
+  tried.push({ attempt: 'main-1', why: m1.why });
+  trace?.info?.('Main pipeline',
+    `${SHORT_WHY[m1.why] || 'failed'} (${m1.ms}ms) — trying the fallback box…`);
+
+  // 2 — the fallback container. Tier-1 entries are ignored (the main
+  // pipeline already ran them); unusable chains skip without a sound… no,
+  // WITH a trace note: silence is how "it did nothing" bug reports start.
+  const fb = (chain || []).filter((t) => t && t.tier !== 1 && !t.skip);
+  let boxMsg = '';
+  if (hasUsableTier(fb)) {
+    const r = await runChain(fb, { call, validate, timeoutMs, trace, label, onPenalty, sleepFn });
+    tried.push(...(r.tried || []));
+    if (r.ok) return { ...r, mainMs: m1.ms, ms: Date.now() - t00 };
+    boxMsg = r.message || '';
+  } else {
+    trace?.info?.('Failover', 'no other keyed backend and no local model — skipping the box.');
+  }
+
+  // 3 — the main pipeline again. The final word belongs to the user's key.
+  const m2 = await attemptMain();
+  if (m2.ok) {
+    trace?.info?.('Main pipeline', `final retry ran the turn (${m2.ms}ms).`);
+    return { ok: true, text: m2.text, tier: 1, mainAttempt: 2,
+             ms: m2.ms, mainMs: m1.ms, tried };
+  }
+  tried.push({ attempt: 'main-2', why: m2.why });
+  const tail = (e) => String(e?.message || e || '').split('\n')[0].slice(0, 140);
+  return { ok: false, tried, ms: Date.now() - t00,
+    message: `Main pipeline failed (${SHORT_WHY[m1.why] || m1.why}, ${m1.ms}ms`
+      + `${m1.err ? `: ${tail(m1.err)}` : ''}).`
+      + (boxMsg ? ` Fallback box: ${boxMsg}` : ' No fallback backend available (no other keys, no local model).')
+      + ` Final retry on your key (${SHORT_WHY[m2.why] || m2.why}, ${m2.ms}ms`
+      + `${m2.err ? `: ${tail(m2.err)}` : ''}).` };
+}
+
 export default { TIER_TIMEOUT_MS, OVERLOAD_PENALTY_MS, OVERLOAD_RX, OR_TEXT_MODEL,
                  classifyModelError, buildChain, applyPenalty, readPenalties,
-                 recordPenalty, runChain };
+                 recordPenalty, runChain, hasUsableTier, runWithMainFallback };

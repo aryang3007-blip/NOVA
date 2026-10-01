@@ -7,7 +7,7 @@
  *
  *   node tests/test-command-interpreter.mjs
  */
-import { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice } from '../js/voice/command-interpreter.js';
+import { interpretSpokenCommand, classifyLivePrompt, parseLiveNav, parsePageNav, parseChoice, parseFlagVoice, matchGameTemplate, extractGameIdea, inferOsintTarget } from '../js/voice/command-interpreter.js';
 
 let P = 0, F = 0;
 const ok = (n, c, d = '') => {
@@ -195,6 +195,95 @@ sec('parseChoice — numbered follow-ups');
   ok('"5" with 2 options → null (out of range)', ch('5', 2) === null);
   ok('"play music" → null (a real command, not a number)', ch('play music', 2) === null);
   ok('count 0 → null', ch('one', 0) === null);
+}
+
+sec('Game Studio — template recognition + idea extraction');
+{
+  ok('"snake" → snake', matchGameTemplate('snake') === 'snake');
+  ok('"a flappy bird game" → flap', matchGameTemplate('a flappy bird game') === 'flap');
+  ok('"tic-tac-toe" → tictactoe', matchGameTemplate('tic-tac-toe') === 'tictactoe');
+  ok('"minesweeper" → mines', matchGameTemplate('minesweeper') === 'mines');
+  ok('"tetris" → null (AI generates it)', matchGameTemplate('tetris') === null);
+  ok('"a zombie racing game" → null', matchGameTemplate('a zombie racing game') === null);
+  ok('idea: "create me a snake game" → snake',
+     extractGameIdea('create me a snake game') === 'snake', extractGameIdea('create me a snake game'));
+  ok('idea: "create a game about racing" → racing',
+     extractGameIdea('create a game about racing') === 'racing');
+  ok('idea: "create a game" → empty', extractGameIdea('create a game') === '');
+}
+
+sec('Game Studio + chat games — voice intents');
+ok('"create me a snake game" → /gamegen snake',
+   cmd('create me a snake game') === '/gamegen snake', cmd('create me a snake game'));
+ok('"make me a racing game" → /gamegen racing', cmd('make me a racing game') === '/gamegen racing');
+ok('"build tic tac toe" → /gamegen tic tac toe',
+   cmd('build tic tac toe') === '/gamegen tic tac toe', cmd('build tic tac toe'));
+ok('"generate a zombie game" → /gamegen zombie', cmd('generate a zombie game') === '/gamegen zombie');
+ok('"create a game" → /gamegen (asks what kind)', cmd('create a game') === '/gamegen');
+ok('"surprise me with a game" → /gamegen surprise',
+   cmd('surprise me with a game') === '/gamegen surprise');
+ok('"play snake" → /play snake', cmd('play snake') === '/play snake', cmd('play snake'));
+ok('"play rock" → /cap rps rock', cmd('play rock') === '/cap rps rock');
+ok('"rock paper scissors" → /cap rps', cmd('rock paper scissors') === '/cap rps');
+ok('"play guess the number" → /cap guess', cmd('play guess the number') === '/cap guess');
+ok('"guess 50" → /cap guess 50', cmd('guess 50') === '/cap guess 50');
+ok('"play hangman" → /cap hangman', cmd('play hangman') === '/cap hangman');
+ok('"letter e" → /cap hangman e', cmd('letter e') === '/cap hangman e');
+ok('"word crane" → /cap wordle crane', cmd('word crane') === '/cap wordle crane');
+ok('"quiz me" → /cap trivia', cmd('quiz me') === '/cap trivia');
+ok('"answer true" → /cap trivia true', cmd('answer true') === '/cap trivia true');
+ok('"make me a sandwich" stays conversation', cmd('make me a sandwich') === null);
+ok('"generate a report" stays conversation', cmd('generate a report') === null);
+ok('"guess what" stays conversation', cmd('guess what') === null);
+ok('"letter to santa" stays conversation', cmd('letter to santa') === null);
+ok('"answer the door" stays conversation', cmd('answer the door') === null);
+ok('"play rock music" → /music (genre, not rps)', cmd('play rock music') === '/music');
+
+sec('OSINT + database + 3D-list + flags — voice for the new pages');
+ok('"investigate example.com" → /osint example.com',
+   cmd('investigate example.com') === '/osint example.com', cmd('investigate example.com'));
+ok('"look into evil.com" → /osint evil.com', cmd('look into evil.com') === '/osint evil.com');
+ok('"run osint on me@x.com" → /osint me@x.com',
+   cmd('run osint on me@x.com') === '/osint me@x.com', cmd('run osint on me@x.com'));
+ok('"verify the moon landing was faked" → /osint verify …',
+   cmd('verify the moon landing was faked') === '/osint verify the moon landing was faked');
+ok('"osint status" → /osint status', cmd('osint status') === '/osint status');
+ok('"show my osint runs" → /osint status', cmd('show my osint runs') === '/osint status');
+ok('"what is osint" stays conversation', cmd('what is osint') === null);
+ok('infer: email → self_audit/email',
+   JSON.stringify(inferOsintTarget('a@b.com')) === '{"targetClass":"self_audit","targetType":"email","target":"a@b.com"}');
+ok('infer: ip → entity_infra/ip',
+   inferOsintTarget('8.8.8.8')?.targetType === 'ip');
+ok('infer: domain → entity_infra/domain',
+   inferOsintTarget('example.com')?.targetType === 'domain');
+ok('infer: handle → entity_infra/handle',
+   inferOsintTarget('somehandle')?.targetType === 'handle');
+ok('infer: sentence → claim_verify/claim_text',
+   inferOsintTarget('the moon is cheese')?.targetClass === 'claim_verify');
+ok('"backup the database" → /db backup', cmd('backup the database') === '/db backup');
+ok('"database status" → /db status', cmd('database status') === '/db status');
+ok('"how big is the database" → /db status',
+   cmd('how big is the database') === '/db status');
+ok('"backup my files" stays conversation', cmd('backup my files') === null);
+ok('"show my 3d models" → /3d list', cmd('show my 3d models') === '/3d list');
+ok('"what 3d models do i have" → /3d list',
+   cmd('what 3d models do i have') === '/3d list');
+ok('"turn off the music" → /media pause', cmd('turn off the music') === '/media pause');
+ok('"turn on the music" → /media play', cmd('turn on the music') === '/media play');
+
+sec('parseFlagVoice — pages on/off by voice');
+{
+  const fl = (t) => parseFlagVoice(t);
+  ok('"turn off the games page" → /flag off games', fl('turn off the games page') === '/flag off games');
+  ok('"disable osint" → /flag off osint', fl('disable osint') === '/flag off osint');
+  ok('"turn on the 3d models" → /flag on models', fl('turn on the 3d models') === '/flag on models');
+  ok('"enable the companion" → /flag on phone', fl('enable the companion') === '/flag on phone');
+  ok('"switch off dev console" → /flag off dev', fl('switch off dev console') === '/flag off dev');
+  ok('"turn off the live screen" → /flag off live', fl('turn off the live screen') === '/flag off live');
+  ok('bare "turn off live" → null (might mean stop sharing)', fl('turn off live') === null);
+  ok('"turn off the wake word" → null (→ /wake via interpreter)', fl('turn off the wake word') === null);
+  ok('"turn off my phone" → null (device-router)', fl('turn off my phone') === null);
+  ok('"turn off the music" → null (→ /media via interpreter)', fl('turn off the music') === null);
 }
 
 console.log(`\n${'─'.repeat(56)}\n  PASS ${P}\tFAIL ${F}`);

@@ -46,7 +46,7 @@
 import { getProvider, ollama, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
 import { bus, EV } from '../core/bus.js';
 import { config } from '../core/config.js';
-import { buildChain, runChain } from './failover.js';
+import { buildChain, runWithMainFallback } from './failover.js';
 
 /**
  * Small image→text / OCR-capable models, cheapest first. Matched against the
@@ -233,16 +233,28 @@ export class ScreenAgent {
     const t0 = Date.now();
     let out = '';
     if (backend) {
-      // The failover box: Tier 1 is the pick above; a 503 skips INSTANTLY to
-      // the smart chain (vision-capable only — a text model never sees the
-      // screenshot), Tier 3 returns to the original key's latest image
-      // model, and the offline model rides dead last when one was offered.
+      // THE CONTAINER: the main pipeline (the pick above — the user's model
+      // on the user's key) runs FIRST and LAST; the failover box only fills
+      // the middle (vision-capable only — a text model never sees the
+      // screenshot), and only when a tier can actually run. The offline
+      // model still rides dead last when one was offered.
       const cfg = this.config || config;
+      const tp0 = getProvider(backend.id);
+      const mainCall = async (signal) => {
+        let text = '';
+        for await (const d of tp0.stream({
+          messages: [{ role: 'user', content: prompt }],
+          model: backend.model, key: backend.key, images: [image], temperature, signal,
+        })) text += d;
+        return text;
+      };
       const chain = buildChain({ provider: backend.id, model: backend.model,
-                                 images: true, localModel: localPick || '', cfg });
-      const res = await runChain(chain, {
+                                 images: true, localModel: localPick || '', cfg,
+                                 includeTier1: false });
+      const res = await runWithMainFallback({
+        main: mainCall, chain,
         call: (t, signal) => {
-          const tp = getProvider(t.provider);
+          const tp = getProvider(t.provider) || tp0;
           const tkey = tp.needsKey ? cfg.getKey(tp.id) : undefined;
           return tp.stream({
             messages: [{ role: 'user', content: prompt }],
@@ -255,9 +267,11 @@ export class ScreenAgent {
         trace?.fail(stageLabel, res.message);
         return { ok: false, message: `${stageLabel} failed: ${res.message}` };
       }
-      return { ok: true, text: res.text, model: `${res.provider}:${res.model}`,
-               ms: Date.now() - t0, via: res.provider === 'ollama' ? 'local' : 'cloud',
-               tier: res.tier };
+      const who = res.tier > 1 ? res.provider : backend.id;
+      return { ok: true, text: res.text,
+               model: res.tier > 1 ? `${res.provider}:${res.model}` : `${backend.id}:${backend.model}`,
+               ms: Date.now() - t0, via: who === 'ollama' ? 'local' : 'cloud',
+               tier: res.tier, mainAttempt: res.mainAttempt };
     }
     if (!localPick) {
       return { ok: false,

@@ -40,7 +40,7 @@
 
 import { getProvider, PROVIDERS, ollama } from './providers.js';
 import { extractJson, GRID_COLS, GRID_ROWS, overlayGrid } from './screen-agent.js';
-import { buildChain, runChain } from './failover.js';
+import { buildChain, runWithMainFallback } from './failover.js';
 import { config } from '../core/config.js';
 import { bus, EV } from '../core/bus.js';
 
@@ -262,30 +262,42 @@ export class TaskAgent {
       : (config.get('visionModel') || config.get('model') || p.defaultModel);
 
     const messages = [{ role: 'system', content: sys }, { role: 'user', content: usr }];
-    // The failover box: Tier 1 is the selection resolved above; overloads
-    // skip INSTANTLY to the smart chain (speed is the point of /screen),
-    // and only a lone tier with nowhere to go waits out quota. An explicitly
+    // THE CONTAINER: the main pipeline (the selection resolved above — the
+    // user's model on the user's key) runs FIRST and LAST; the failover
+    // box only fills the middle, and only when a tier can actually run
+    // (no other keys + no local model → skipped instantly). An explicitly
     // pinned local brain never spends cloud money behind the user's back.
     const pinnedLocal = p.id === 'ollama';
+    const mainCall = async (signal) => {
+      let text = '';
+      for await (const d of p.stream({ messages, model, key, images,
+                                       temperature: 0.1, maxTokens: 512, signal })) text += d;
+      return text;
+    };
+    const validate = (text) => normaliseAction(extractJson(text)) !== null;
     const chain = pinnedLocal
-      ? [{ provider: p.id, model, tier: 1, key }]
-      : buildChain({ provider: p.id, model, images: !!(images && images.length) });
-    const res = await runChain(chain, {
+      ? []
+      : buildChain({ provider: p.id, model, images: !!(images && images.length),
+                     includeTier1: false });
+    const res = await runWithMainFallback({
+      main: mainCall, chain,
       call: (t, signal) => {
         const tp = getProvider(t.provider) || p;
         const tkey = tp.needsKey ? config.getKey(tp.id) : undefined;
         return tp.stream({ messages, model: t.model, key: tkey, images,
                            temperature: 0.1, maxTokens: 512, signal });
       },
-      validate: (text) => normaliseAction(extractJson(text)) !== null,
-      trace, label: p.label,
+      validate, trace, label: p.label,
     });
     if (!res.ok) throw new Error(res.message);
-    // A tier-1 success returns exactly what the old code did; a failover
-    // names who actually ran (honest `via`, same as the chat ladder).
-    const ran = getProvider(res.provider);
-    return { ok: true, raw: res.text, provider: ran?.label || res.provider, model: res.model,
-             via: res.tier > 1 ? `tier-${res.tier} ${res.provider}:${res.model}` : undefined,
+    // A main-pipeline success returns exactly what the pre-box code did; a
+    // failover names who actually ran (honest `via`, same as chat); a final
+    // main retry says so (transient 503s clear — the user's key did it).
+    const ran = res.tier > 1 ? getProvider(res.provider) : p;
+    return { ok: true, raw: res.text, provider: ran?.label || res.provider || p.label,
+             model: res.tier > 1 ? res.model : model,
+             via: res.tier > 1 ? `tier-${res.tier} ${res.provider}:${res.model}`
+                  : (res.mainAttempt === 2 ? 'main retry (your key, second attempt)' : undefined),
              tried: res.tried };
   }
 

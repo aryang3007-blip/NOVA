@@ -11,6 +11,7 @@ import { state } from '../core/state.js';
 import { config } from '../core/config.js';
 import { evaluateMath, convertUnits, formatNumber } from '../ai/local-core.js';
 import { liveData } from '../realtime/live-data.js';
+import { matchGameTemplate, inferOsintTarget } from '../voice/command-interpreter.js';
 
 export function registerBuiltins(registry, ctx) {
   const { ai, vision, voice, avatar, audio, ui } = ctx;
@@ -822,15 +823,32 @@ export function registerBuiltins(registry, ctx) {
   registry.register({
     id: 'model3d', name: '3D Models', description: 'Build and fetch renderable 3D models.',
     commands: [{
-      name: '3d', aliases: ['model', 'model3d'], usage: '/3d <what to build>',
-      help: 'Build a 3D model (library → AI → local sketch)',
+      name: '3d', aliases: ['model', 'model3d'], usage: '/3d <what to build> | list',
+      help: 'Build a 3D model (library → AI → local sketch), or list yours',
       run: async (a) => {
         const q = String(a || '').trim();
-        if (!q) return 'Say what to build: `/3d iron man mark 42`';
+        if (!q) return 'Say what to build: `/3d iron man mark 42` — or `/3d list` for what you have.';
         let token = '';
         try {
           token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
         } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        if (/^list$/.test(q)) {
+          let res = null;
+          try {
+            const r = await fetch('/api/action', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+              body: JSON.stringify({ action: 'model3d_list', params: {} }) });
+            res = await r.json();
+          } catch (e) { return `⚠ Model list failed: ${e.message}`; }
+          const models = (res && res.ok === true && res.models) || [];
+          if (!models.length) return 'No 3D models yet — say “build me a 3D dragon” and I\'ll make one.';
+          const lines = ['🧊 **Your 3D models**:'];
+          for (const m of models.slice(0, 12)) {
+            lines.push(`• [${m.name || m.id}](${m.viewerUrl || '/models'})`);
+          }
+          if (models.length > 12) lines.push(`• …and ${models.length - 12} more on the [3D Models page](/models).`);
+          return lines.join('\n');
+        }
         let res;
         try {
           const r = await fetch('/api/action', { method: 'POST',
@@ -849,7 +867,7 @@ export function registerBuiltins(registry, ctx) {
   registry.register({
     id: 'play', name: 'Play a game', description: 'Installed games, quick access, store.',
     commands: [{
-      name: 'play', usage: '/play', help: 'What games can I play?',
+      name: 'play', usage: '/play [game]', help: 'What games can I play? (name one to play it)',
       run: async (_a, c) => {
         let token = '';
         try {
@@ -860,6 +878,34 @@ export function registerBuiltins(registry, ctx) {
             headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
             body: JSON.stringify({ action, params: params || {} }) });
           return r.json();
+        }
+        // "/play snake" — find a built game by title/template, else build the
+        // known template instantly, else offer AI generation. One phrase in,
+        // something playable out.
+        const want = String(_a || '').trim();
+        if (want) {
+          let list = null;
+          try { list = await act('game_list'); } catch (e) { return `⚠ Game lookup failed: ${e.message}`; }
+          const games = (list && list.ok === true && list.games) || [];
+          const low = want.toLowerCase();
+          const hit = games.find(g => String(g.title || '').toLowerCase().includes(low)
+                                   || String(g.template || '').toLowerCase() === low);
+          if (hit) {
+            c?.ui?.toast?.('success', `Opening “${hit.title}”.`);
+            return `🎮 **${hit.title}**\n\n[▶ Play ↗](${hit.playUrl}) · [Preview](${hit.previewUrl})`;
+          }
+          const tpl = matchGameTemplate(want);
+          if (tpl) {
+            let made = null;
+            try { made = await act('game_create', { template: tpl, params: {} }); }
+            catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+            if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+            const g = made.game;
+            c?.ui?.toast?.('success', `Built “${g.title}”.`);
+            return `🎮 Built **${g.title}** instantly.\n\n[▶ Play ↗](${g.playUrl}) · [Preview](${g.previewUrl})`;
+          }
+          c?.ui?.armPendingChoice?.([{ label: `Create “${want}” with AI`, cmd: `/gamegen ${want}` }]);
+          return `No **${want}** yet — say **1** and I'll generate one with AI (takes about a minute), or “create a ___ game” any time.`;
         }
         let res;
         try {
@@ -881,6 +927,12 @@ export function registerBuiltins(registry, ctx) {
           c?.ui?.armPendingChoice?.(found.slice(0, 9).map(g => ({ label: g.name, cmd: `/open ${g.name}` })));
         } else {
           lines.push('No installed games spotted (I look for names like Roblox, Steam, Minecraft).');
+          if (!pinned.length) {
+            // Generation is the LAST resort: names first, always — but with
+            // nothing to play, offer to build one.
+            c?.ui?.armPendingChoice?.([{ label: 'Surprise me with a game', cmd: '/gamegen surprise' }]);
+            lines.push('', '🎲 **Nothing to play?** Say **1** and I\'ll build you a surprise game — or “create a ___ game”.');
+          }
         }
         if (pinned.length) {
           lines.push('', '📌 **Your Quick-access web games**:');
@@ -904,7 +956,187 @@ export function registerBuiltins(registry, ctx) {
           + '2️⃣ **Play a game** — installed + quick-access web games (`/play`)\n\n'
           + '_Or just say “play some music” / “play a game”._';
       },
+    },
+    {
+      name: 'gamegen', aliases: ['creategame', 'makegame'], usage: '/gamegen [idea|surprise]',
+      help: 'Create a game: instant classic or AI-generated',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        const q = String(args || '').trim();
+        if (!q) {
+          ui?.armPendingChoice?.([{ label: 'Surprise me', cmd: '/gamegen surprise' }]);
+          return '🎮 **What kind of game?** Say “create a racing game” — or say **1** for a surprise classic.';
+        }
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const card = (g, how) => {
+          ui?.toast?.('success', `Your game “${g.title}” is ready.`);
+          return `🎮 ${how} **${g.title}**!\n\n[▶ Play ↗](${g.playUrl}) · [Preview](${g.previewUrl})`;
+        };
+        // Surprise = a random built-in template (instant, no AI wait).
+        if (/^surprise(\s+me)?$/.test(q.toLowerCase())) {
+          let caps = null;
+          try { caps = await act('game_capabilities'); }
+          catch (e) { return `⚠ Studio unreachable: ${e.message}`; }
+          const ids = ((caps && caps.ok === true && caps.templates) || []).map(t => t.id).filter(Boolean);
+          if (!ids.length) return `⚠ Studio has no templates right now: ${caps?.message || 'pipeline off?'}`;
+          const pick = ids[Math.floor(Math.random() * ids.length)];
+          let made = null;
+          try { made = await act('game_create', { template: pick, params: {} }); }
+          catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+          if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+          return card(made.game, 'Your surprise is');
+        }
+        // Known template ("snake", "tic tac toe") → instant, no LLM.
+        const tpl = matchGameTemplate(q);
+        if (tpl) {
+          let made = null;
+          try { made = await act('game_create', { template: tpl, params: {} }); }
+          catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+          if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+          return card(made.game, 'Built');
+        }
+        // Anything else → AI generation. Slow (local model, ~a minute), so:
+        // heads-up NOW (visible + spoken), popup + links when it's done.
+        ui?.pushSystemMessage?.(`🎮 Creating your game (“${q}”) — this takes about a minute, I'll pop it up when it's done.`);
+        try { ui?.voice?.output?.speak?.(`Creating your game. I'll let you know when it's ready.`); } catch {}
+        let res = null;
+        try {
+          res = await act('game_generate', { prompt: q });
+        } catch (e) { return `⚠ Generation failed: ${e.message}\n\nTip: “play snake” builds an instant classic with no AI wait.`; }
+        if (!res || res.ok !== true) {
+          return `⚠ Couldn't generate that: ${res?.message || 'unknown error'}\n\nTip: “play snake” builds an instant classic with no AI wait.`;
+        }
+        return card(res.game, 'Created');
+      },
     }],
+  });
+
+  /* ── osint by voice/text (same pipeline + scope gate as /osint) ───── */
+  registry.register({
+    id: 'osint', name: 'OSINT', description: 'Start investigations and check run status.',
+    commands: [{
+      name: 'osint', usage: '/osint <target> | verify <claim> | status',
+      help: 'Investigate a target, verify a claim, or list runs',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        const A = ui?.actions;
+        const q = String(args || '').trim();
+        const ws = '[OSINT workspace](/osint)';
+        if (!q) return `Usage: \`/osint example.com\` · \`/osint verify <claim>\` · \`/osint status\`\n\nTrack everything in the ${ws}.`;
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        if (/^status$/.test(q)) {
+          let j = null;
+          try {
+            const r = await fetch('/api/db/osint/runs?limit=5',
+              { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
+            j = await r.json();
+          } catch (e) { return `⚠ Run list failed: ${e.message}`; }
+          const runs = (j && j.ok === true && j.runs) || [];
+          if (!runs.length) return `No investigations yet. Start one: \`/osint example.com\` — or open the ${ws}.`;
+          const lines = ['🔍 **Latest investigations**:'];
+          for (const r of runs.slice(0, 5)) {
+            const tgt = (r.banner && r.banner.target) || r.target || '?';
+            lines.push(`• \`${r.run_id}\` — **${tgt}** · ${r.state || '?'}`);
+          }
+          lines.push('', `Full detail in the ${ws}.`);
+          return lines.join('\n');
+        }
+        if (!A?.available) {
+          return `⚠ ${A?.disabledReason || 'Action bridge offline.'} Open the ${ws} instead (it queues locally).`;
+        }
+        const vm = /^verify\s+(?:that\s+|this\s+|the\s+claim\s+(?:that\s+)?)?(.+)$/i.exec(q);
+        const params = vm
+          ? { targetClass: 'claim_verify', targetType: 'claim_text', target: vm[1].trim(), intent: 'voice verify' }
+          : (() => {
+              const inf = inferOsintTarget(q);
+              if (!inf) return null;
+              return { targetClass: inf.targetClass, targetType: inf.targetType, target: inf.target, intent: 'voice investigate' };
+            })();
+        if (!params || !params.target) return `Say what to investigate: \`/osint example.com\`.`;
+        let r = null;
+        try { r = await A.osintRunCreate(params); }
+        catch (e) { return `⚠ Investigation failed to start: ${e.message}`; }
+        if (!r || r.ok !== true) {
+          // Scope refusals, ownership/attestation needs, pipeline-off: pass
+          // the verdict through VERBATIM — never paraphrase a safety gate.
+          const alt = r?.alternative ? `\n\n_${r.alternative}_` : '';
+          return `🛑 ${r?.message || 'Could not start that investigation.'}${alt}\n\nTrack it in the ${ws}.`;
+        }
+        ui?.toast?.('success', `Investigation ${r.state || 'started'}: ${params.target}`);
+        return `🔍 Investigation **${r.state || 'started'}** on **${params.target}** (\`${r.runId}\`).\n\nRuns take a while — track it in the ${ws}, or “osint status”.`;
+      },
+    }],
+  });
+
+  /* ── database by voice/text (status + snapshot backups) ─────────── */
+  registry.register({
+    id: 'dbcmd', name: 'Database', description: 'Database status and snapshot backups.',
+    commands: [
+      {
+        name: 'db', usage: '/db status|backup', help: 'Database status or snapshot backup',
+        run: async (args) => {
+          const sub = String(args || '').trim().toLowerCase();
+          if (!sub) return 'Usage: `/db status` or `/db backup`.';
+          if (sub !== 'status' && sub !== 'backup') return 'Usage: `/db status` or `/db backup`.';
+          let token = '';
+          try {
+            token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+          } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+          if (sub === 'status') {
+            let j = null;
+            try {
+              const r = await fetch('/api/db/status', { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
+              j = await r.json();
+            } catch (e) { return `⚠ Database status failed: ${e.message}`; }
+            const d = (j && j.db) || {};
+            const kb = d.sizeBytes != null ? (d.sizeBytes / 1024) : 0;
+            const size = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+            const keys = Array.isArray(j?.vault) ? j.vault : [];
+            return `🗄 **Database** — schema v${d.version ?? '?'} · integrity ${d.integrity || '?'} · ${size}\n`
+              + `_${d.path || ''}_\n`
+              + (keys.length ? `API keys on file: ${keys.join(', ')}.` : 'No API keys on file — add them in Settings.');
+          }
+          let j = null;
+          try {
+            const r = await fetch('/api/db/backup', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token }, body: '{}' });
+            j = await r.json();
+          } catch (e) { return `⚠ Backup failed: ${e.message}`; }
+          if (!j || j.ok !== true) return `⚠ Backup failed: ${j?.message || 'unknown error'}`;
+          return `✅ Database backed up to\n\`${j.path}\``;
+        },
+      },
+      {
+        name: 'flag', usage: '/flag on|off <page>', help: 'Switch a page on/off (games, models, osint, db, phone, dev, live)',
+        run: async (args) => {
+          const KNOWN = { games: 'Game Studio', models: '3D Models', osint: 'OSINT workspace',
+                          db: 'Database manager', phone: 'Phone companion', dev: 'Developer page',
+                          live: 'AURA Live', controls: 'Master Controls' };
+          const m = /^(on|off)\s+([a-z0-9]+)$/.exec(String(args || '').trim().toLowerCase());
+          if (!m || !KNOWN[m[2]]) {
+            return 'Usage: `/flag on|off <page>` — pages: games, models, osint, db, phone, dev, live.';
+          }
+          const r = await setFlag(`page.${m[2]}`, m[1] === 'on');
+          if (r.ok) {
+            try { applyFlagVisibility(document); } catch {}
+            return `✅ ${KNOWN[m[2]]} is now ${m[1] === 'on' ? 'ON' : 'OFF'}.`;
+          }
+          return `⚠ ${r.message || 'Could not switch that feature.'}`;
+        },
+      },
+    ],
   });
 
   /* ── capabilities ──────────────────────────────────────────────── */
