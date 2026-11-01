@@ -1,9 +1,41 @@
 {
- "version": "1.16.0",
- "codename": "Voice Runs Everything",
- "date": "2026-10-01",
- "assertions": 4323,
+ "version": "1.17.0",
+ "codename": "Game Forge",
+ "date": "2026-11-01",
+ "assertions": 4474,
  "releases": [
+  {
+   "version": "1.17.0",
+   "codename": "Game Forge",
+   "date": "2026-11-01",
+   "headline": "A second, parallel game system: describe a real game and NOVA plans it, builds it through a replaceable provider, validates it, versions it and exports it.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**NOVA Game Forge (`/forge`, `/forge <idea>`).** Parallel to Game Studio — templates and `/gamegen` are untouched. Pipeline: idea → Game Design Specification (deterministic, offline) → scope slicing (excessive asks become a vertical slice that keeps the mechanic) → provider prompt → provider → file extraction → **deny-by-default safety gate** → HTTP launch test → smoke checks → version → export. Statuses are exactly the honest ones: Planned, Being generated, Generated but untested, Build failed, Running with warnings, Tested successfully, Exported."
+    },
+    {
+     "kind": "feature",
+     "text": "**Provider-neutral generation.** `GameGenerationProvider` interface (availability, capabilities, generate/modify/repair, cancel, usage, normalise) with three adapters: **Arena AI** (OpenAI-compatible `https://api.arena.ai/v1`, model `coding-router-preview`, Bearer key from the OS credential vault), **local Ollama**, and a **bundled ECHO project** for offline pipeline proof. Auto selection is Arena → Ollama → a clear 'connect a provider' error; nothing ever fakes a build."
+    },
+    {
+     "kind": "feature",
+     "text": "**Revisions, versions and export.** Natural-language change requests checkpoint first, then apply a targeted change and re-validate; `/forge undo` restores any version as a new one; ZIP export is source-only (no meta, no logs, no keys). Voice: `/forge <idea>`, `status`, `edit <change>`, `undo`, `export`, `demo`, `list`, plus 'open forge'; heavy ideas (first-person, 3D, levels, physics) route to Forge while small arcade asks stay on `/gamegen`."
+    },
+    {
+     "kind": "security",
+     "text": "**Generated code never runs unchecked.** Blocked outright: absolute paths, traversal, any external URL or outbound call, `eval`/`new Function`/`document.write`, shell/registry/`rm -rf` constructs, service workers, credential-shaped strings, oversize files, JS syntax errors. Previews are served with `default-src 'none'` CSP, `connect-src 'none'`, nosniff, no-store. API keys live in the DPAPI-backed vault, never in the browser, logs, projects or exports."
+    },
+    {
+     "kind": "demo",
+     "text": "**ECHO shipped as the reference build.** A real first-person time-loop puzzle: raycaster, WASD + mouse, Space, E, R to reset, translucent echoes replaying your last attempt, two plates and a sealed door, win state, procedural audio — built through the same pipeline and exported as a ZIP."
+    },
+    {
+     "kind": "note",
+     "text": "Tests +151: `tests/test-forge.py` 134/134, interpreter 191/191 (+21 voice intents), module-parse 126/126, architecture 23/23, Studio suites unchanged (templates 61, store 44, generate 15). Arena docs verified from platform.arena.ai; pricing/rate limits/redistribution are **not** published and are documented as unverified."
+    }
+   ]
+  },
   {
    "version": "1.16.0",
    "codename": "Voice Runs Everything",

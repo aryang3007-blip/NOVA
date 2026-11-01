@@ -54,6 +54,8 @@ export function parseLiveNav(text) {
  */
 const PAGE_VERB = '(?:open|go to|take me to|show me|launch|switch to|navigate to)';
 const PAGE_DEFS = [
+  { page: '/forge', label: 'Game Forge', flag: 'page.games',
+    nouns: '(?:game\\s+forge|forge(?:\\s+(?:page|studio))?)' },
   { page: '/games', label: 'Game Studio', flag: 'page.games',
     nouns: '(?:game studio|arcade|games?)(?:\\s+(?:page|gallery|studio))?' },
   { page: '/models', label: '3D Models', flag: 'page.models3d',
@@ -92,85 +94,10 @@ export function parsePageNav(text) {
   return null;
 }
 
-/* ── Game Studio template recognition ("snake" → snake, instantly) ────
- * Pure keyword map over the built-in templates (snake, pong, breakout,
- * flap, memory, tictactoe, mines). /play and /gamegen call this: a KNOWN
- * template builds instantly via game_create (no LLM wait); anything else
- * ("tetris", "a zombie racing game") goes to AI generation. Unknown words
- * MUST return null — never guess a template.
- */
-const GAME_TEMPLATE_RX = [
-  { id: 'snake', rx: /\bsnakes?\b/i },
-  { id: 'pong', rx: /\bpongs?\b/i },
-  { id: 'breakout', rx: /\bbreak[\s-]?out\b|\bbricks?\b/i },
-  { id: 'flap', rx: /\bflappy\b|\bflap\b|\bbird\b/i },
-  { id: 'memory', rx: /\bmemory\b|\bmatch(?:ing|ed)?\s+pairs\b|\bpairs\b/i },
-  { id: 'tictactoe', rx: /\btic[\s-]?tac(?:[\s-]?toe)?\b|\bnoughts\b|\bnaughts\b/i },
-  { id: 'mines', rx: /\bmines?weeper\b|\bmines\b/i },
-];
-
-/**
- * @param {string} text
- * @returns {string|null} template id or null
- */
-export function matchGameTemplate(text) {
-  const t = String(text || '');
-  if (!t.trim()) return null;
-  for (const { id, rx } of GAME_TEMPLATE_RX) {
-    if (rx.test(t)) return id;
-  }
-  return null;
-}
-
-/**
- * Pull the game idea out of a create/make/build/generate utterance.
- * "create me a snake game" → "snake"; "create a game about racing" →
- * "racing"; "create a game" → "". Pure.
- * @param {string} text lowercased utterance
- * @returns {string} the idea (may be '')
- */
-export function extractGameIdea(text) {
-  let rest = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim()
-    .replace(/^(please\s+)?(can you\s+|could you\s+)?(create|make|build|generate)\s+/, '')
-    .replace(/^(me\s+|us\s+|a\s+|an\s+|another\s+|new\s+|my\s+|the\s+)+/, '');
-  if (/^games?$/.test(rest)) return '';
-  let m = /^(.*\S)\s+games?$/.exec(rest);
-  if (m) return m[1].trim();
-  m = /^games?\s+(.*\S)$/.exec(rest);
-  if (m) return m[1].replace(/^(about|of|like|called|named|where|with)\s+/, '').trim();
-  return rest;
-}
-
-/* ── OSINT target inference ("investigate X" → class + type) ──────────
- * Pure sorter for voice targets. Single tokens sort by shape (email, IP,
- * URL, domain, else handle); multi-word text is a CLAIM for claim_verify.
- * The server scope gate still rules (refusals, ownership, attestation) —
- * this only picks the bucket; /osint passes the verdict through honestly.
- */
-/**
- * @param {string} text
- * @returns {{targetClass:string, targetType:string, target:string} | null}
- */
-export function inferOsintTarget(text) {
-  const t = String(text || '').trim();
-  if (!t) return null;
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t)) {
-    return { targetClass: 'self_audit', targetType: 'email', target: t };
-  }
-  if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(t)) {
-    return { targetClass: 'entity_infra', targetType: 'ip', target: t };
-  }
-  if (/^https?:\/\//i.test(t)) {
-    return { targetClass: 'entity_infra', targetType: 'url', target: t };
-  }
-  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(t)) {
-    return { targetClass: 'entity_infra', targetType: 'domain', target: t };
-  }
-  if (/^\S+$/.test(t)) {
-    return { targetClass: 'entity_infra', targetType: 'handle', target: t };
-  }
-  return { targetClass: 'claim_verify', targetType: 'claim_text', target: t };
-}
+/* Pure intent helpers now live in core (layer 1) so plugins can use them
+   without importing the voice layer. Re-exported here for compatibility. */
+import { matchGameTemplate, extractGameIdea, inferOsintTarget } from '../core/intent-keywords.js';
+export { matchGameTemplate, extractGameIdea, inferOsintTarget };
 
 /* ── feature flags by voice ("turn off the games page") ───────────────
  * Pure: resolves to a /flag slash command or null. Same page nouns as
@@ -453,6 +380,57 @@ export function interpretSpokenCommand(text) {
     if (/^(trivia|play trivia|lets play trivia|quiz me)$/.test(t)) return '/cap trivia';
     const ans = /^answer\s+(true|false|yes|no|t|f)$/.exec(t);
     if (ans) return `/cap trivia ${ans[1]}`;
+  }
+
+  // ── Game Forge: big asks go to the real pipeline ────────────────────
+  // Studio handles tiny arcade ideas (snake, pong). Forge handles anything
+  // that needs planning: first-person, 3D, levels, physics, "build me a full
+  // game". Explicit "forge" words always win; the heavy-idea check needs the
+  // word "game" so ordinary conversation is never hijacked.
+  {
+    const FORGE_HEAVY = /\b(first[\s-]?person|third[\s-]?person|3d|three\.?js|webgl|fps|puzzle|rpg|platform(er|ing)?|jump|multi[\s-]?level|levels|physics|roguelike|survival|horror|stealth|time[\s-]?loop|echo|ghost|raycast|open[\s-]?world|mechanics)\b/;
+
+    if (/^(?:(?:open|show|use|start)\s+)?(?:the\s+)?(?:game\s+)?forge$/.test(t)
+        || /^(?:game\s+)?forge\s+(?:status|list|help)$/.test(t)) {
+      return '/forge';
+    }
+    if (/^(?:game\s+)?forge\s+(?:undo|revert)(?:\s+(?:the\s+)?(?:last\s+)?(?:change|edit))?$/.test(t)
+        || /^undo\s+(?:the\s+)?(?:last\s+)?change\s+(?:in|on)\s+(?:the\s+)?forge(?:\s+game)?$/.test(t)) {
+      return '/forge undo';
+    }
+    if (/^(?:game\s+)?forge\s+export$/.test(t)
+        || /^export\s+(?:the\s+)?forge(?:\s+game)?$/.test(t)) {
+      return '/forge export';
+    }
+    if (/^(?:game\s+)?forge\s+(?:demo|echo)$/.test(t)
+        || /^build\s+(?:the\s+)?echo\s+(?:demo|game)$/.test(t)) {
+      return '/forge demo';
+    }
+    const fe = /^(?:game\s+)?forge\s+(?:edit|change|modify)\s+(.+)$/.exec(t);
+    if (fe) return `/forge edit ${fe[1].trim()}`;
+    const fg = /^(?:game\s+)?forge\s+(?:the|my)\s+game\s+(.+)$/.exec(t);
+    if (fg) return `/forge edit ${fg[1].trim()}`;
+    const fc = /^(?:game\s+)?forge\s+(.+)$/.exec(t);
+    if (fc && !/^(status|list|help|undo|export|demo)$/.test(fc[1].trim())) {
+      const idea = fc[1].trim();
+      // "forge a sword" is not a game request; only treat it as one when the
+      // phrase actually describes a game (or is long enough to be an idea).
+      if (/\bgames?\b/.test(idea) || idea.split(/\s+/).length > 3) {
+        return `/forge ${idea}`;
+      }
+    }
+
+    const cvf = /^(?:please\s+)?(?:can you\s+|could you\s+)?(?:create|make|build|generate|design)\s+(.+)$/.exec(t);
+    if (cvf && /\bgames?\b/.test(cvf[1])) {
+      const idea = cvf[1].replace(/^(?:me|us)\s+/, '').trim();
+      const heavy = FORGE_HEAVY.test(cvf[1])
+        || /\b(full|proper|real|big|complex|serious)\s+games?\b/.test(cvf[1])
+        || (idea && idea.split(/\s+/).length > 6);
+      if (heavy && idea) return `/forge ${idea}`;
+    }
+    if (/^(?:i\s+(?:want|wanna|would\s+like)\s+to\s+)?make\s+a\s+(?:proper|real|full|big)\s+game\b/.test(t)) {
+      return '/forge';
+    }
   }
 
   // ── Game Studio: play a built-in, or create/generate ────────────────

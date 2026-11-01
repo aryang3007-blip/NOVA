@@ -1547,6 +1547,16 @@ def dispatch(action, params):
                 "download": "/api/db/osint/runs/%s/export?format=%s" % (run_id, fmt)}
         return {"ok": False, "message": "Unknown OSINT action '%s'." % action}
 
+    # \u2500\u2500 NOVA Game Forge (provider-neutral generation, validated projects) \u2500\u2500
+    # Parallel to Game Studio: Forge builds multi-file browser projects through
+    # a replaceable provider adapter. Studio templates and /gamegen are untouched.
+    if action.startswith("forge_"):
+        try:
+            from server.games.forge import dispatch as _forge_dispatch
+        except Exception as e:
+            return {"ok": False, "message": "Game Forge unavailable: %s" % e}
+        return _forge_dispatch(action, p)
+
     # \u2500\u2500 Game Studio (templates render locally; play via /games/play/<id>) \u2500\u2500
     if action.startswith("game_"):
         try:

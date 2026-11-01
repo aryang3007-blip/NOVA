@@ -472,6 +472,90 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        # \u2500\u2500 /forge — NOVA Game Forge (idea → spec → provider → test → export).
+        #    Parallel to /games: template Studio and /gamegen are untouched.
+        if path in ("/forge", "/forge/"):
+            if not _feature_on("page.games"):
+                return self._json({"ok": False, "message": "Game Forge is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "forge.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"forge page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # \u2500\u2500 /forge/preview/<id>/<rel> and /forge/play/<id>/<rel> \u2500\u2500
+        #    Generated projects are served from their immutable version dir with
+        #    a hard sandbox CSP: no network, no framing by other origins, no sniffing.
+        if path.startswith("/forge/preview/") or path.startswith("/forge/play/"):
+            prefix = "/forge/play/" if path.startswith("/forge/play/") else "/forge/preview/"
+            rest = path[len(prefix):]
+            import urllib.parse as _uparse
+            pid, _, rel = rest.partition("/")
+            rel = _uparse.unquote(rel.split("?")[0]) or "index.html"
+            try:
+                from server.games.forge import projects as _forge_projects
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Game Forge unavailable: {e}"}, 500)
+            blob = _forge_projects.read_asset(pid, rel)
+            if blob is None:
+                return self._json({"ok": False, "message": "No such project file."}, 404)
+            import mimetypes as _mime
+            ctype = _mime.guess_type(rel)[0] or "application/octet-stream"
+            if rel.endswith((".js", ".mjs")):
+                ctype = "text/javascript"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/javascript", "text/javascript", "application/json", "image/svg")) else ""))
+            self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'none'; script-src 'self' 'unsafe-inline'; "
+                             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                             "media-src 'self' data: blob:; font-src 'self' data:; "
+                             "connect-src 'none'; frame-ancestors 'self'")
+            self.end_headers()
+            self.wfile.write(blob)
+            return
+
+        # \u2500\u2500 /forge/export/<id>.zip \u2500\u2500 source-only ZIP download.
+        if path.startswith("/forge/export/"):
+            import urllib.parse as _uparse
+            pid = path[len("/forge/export/"):].split("?")[0]
+            if pid.endswith(".zip"):
+                pid = pid[:-4]
+            q = _uparse.parse_qs(_uparse.urlparse(self.path).query)
+            try:
+                version = int((q.get("version") or [""])[0])
+            except (TypeError, ValueError):
+                version = None
+            try:
+                from server.games.forge import export_zip_path as _forge_export
+            except Exception as e:
+                return self._json({"ok": False, "message": f"Game Forge unavailable: {e}"}, 500)
+            zp, name = _forge_export(pid, version)
+            if not zp:
+                return self._json({"ok": False, "message": "Nothing to export yet."}, 404)
+            try:
+                with open(zp, "rb") as f:
+                    blob = f.read()
+            except OSError as e:
+                return self._json({"ok": False, "message": f"Export unreadable: {e}"}, 500)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(len(blob)))
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % name.replace('"', ""))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(blob)
+            return
+
         # \u2500\u2500 /models/files/<id>/<rel> \u2500\u2500 saved-model bytes for the viewer.
         if path.startswith("/models/files/"):
             rest = path[len("/models/files/"):].split("?")[0]

@@ -142,6 +142,25 @@ export class LocalActions {
   gameDelete(id) { return this.run('game_delete', { id }); }
   gamePin(id, pinned) { return this.run('game_pin', { id, pinned: !!pinned }); }
   gameGenerate(prompt) { return this.run('game_generate', { prompt }); }
+
+  // ── NOVA Game Forge (parallel to Game Studio) ───────────────────────
+  forgeCapabilities() { return this.run('forge_capabilities', {}); }
+  forgeSpec(idea) { return this.run('forge_spec', { idea }); }
+  forgeCreate(idea, opts) { return this.run('forge_create', Object.assign({ idea }, opts || {})); }
+  forgeDemo() { return this.run('forge_demo', {}); }
+  forgeJob(jobId) { return this.run('forge_job', { jobId }); }
+  forgeCancel(jobId) { return this.run('forge_cancel', { jobId }); }
+  forgeList() { return this.run('forge_list', {}); }
+  forgeGet(id, version) { return this.run('forge_get', { id, version }); }
+  forgeFile(id, path, version) { return this.run('forge_file', { id, path, version }); }
+  forgeModify(id, request) { return this.run('forge_modify', { id, request }); }
+  forgeUndo(id, version) { return this.run('forge_undo', { id, version }); }
+  forgeCheckpoint(id, label) { return this.run('forge_checkpoint', { id, label }); }
+  forgeExport(id, version) { return this.run('forge_export', { id, version }); }
+  forgeDelete(id) { return this.run('forge_delete', { id }); }
+  forgeSetKey(key) { return this.run('forge_set_key', { key }); }
+  forgeClearKey() { return this.run('forge_clear_key', {}); }
+  forgeTestProvider(provider) { return this.run('forge_test_provider', { provider }); }
   appGames() { return this.run('app_games', {}); }
   model3dCapabilities() { return this.run('model3d_capabilities', {}); }
   model3dSearch(query) { return this.run('model3d_search', { query }); }

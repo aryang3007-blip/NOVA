@@ -239,6 +239,37 @@ ok('"letter to santa" stays conversation', cmd('letter to santa') === null);
 ok('"answer the door" stays conversation', cmd('answer the door') === null);
 ok('"play rock music" → /music (genre, not rps)', cmd('play rock music') === '/music');
 
+sec('Game Forge — planned builds by voice (parallel to /gamegen)');
+ok('"game forge" → /forge', cmd('game forge') === '/forge');
+ok('"use forge" → /forge', cmd('use forge') === '/forge');
+ok('"forge status" → /forge', cmd('forge status') === '/forge');
+ok('"build me a first-person puzzle game with time reset" → /forge',
+   cmd('build me a first-person puzzle game with time reset') === '/forge a first-person puzzle game with time reset',
+   cmd('build me a first-person puzzle game with time reset'));
+ok('"create a 3d game where you fly" → /forge',
+   (cmd('create a 3d game where you fly') || '').startsWith('/forge'));
+ok('"create a game where you jump platforms" → /forge',
+   (cmd('create a game where you jump platforms') || '').startsWith('/forge'));
+ok('"make a proper game" → /forge', cmd('make a proper game') === '/forge a proper game');
+ok('"forge a game about echoes" → /forge …', cmd('forge a game about echoes') === '/forge a game about echoes');
+ok('"forge edit make it darker" → /forge edit …',
+   cmd('forge edit make it darker') === '/forge edit make it darker');
+ok('"forge the game faster" → /forge edit faster',
+   cmd('forge the game faster') === '/forge edit faster');
+ok('"forge undo" → /forge undo', cmd('forge undo') === '/forge undo');
+ok('"undo the last change in the forge game" → /forge undo',
+   cmd('undo the last change in the forge game') === '/forge undo');
+ok('"forge export" → /forge export', cmd('forge export') === '/forge export');
+ok('"forge demo" → /forge demo', cmd('forge demo') === '/forge demo');
+ok('"forge a sword" is not a game ask', cmd('forge a sword') === null);
+ok('"i like to forge metal" stays conversation', cmd('i like to forge metal') === null);
+ok('simple asks still go to the Studio',
+   cmd('make me a snake game') === '/gamegen snake', cmd('make me a snake game'));
+ok('bare "create a game" still offers generation', cmd('create a game') === '/gamegen');
+ok('"build me a game about a cat" stays small (Studio)', cmd('build me a game about a cat') === '/gamegen a cat');
+ok('"play some game" still opens /play', cmd('play some game') === '/play');
+ok('"export the game" alone is not hijacked', cmd('export the game') === null);
+
 sec('OSINT + database + 3D-list + flags — voice for the new pages');
 ok('"investigate example.com" → /osint example.com',
    cmd('investigate example.com') === '/osint example.com', cmd('investigate example.com'));

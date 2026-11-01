@@ -11,7 +11,7 @@ import { state } from '../core/state.js';
 import { config } from '../core/config.js';
 import { evaluateMath, convertUnits, formatNumber } from '../ai/local-core.js';
 import { liveData } from '../realtime/live-data.js';
-import { matchGameTemplate, inferOsintTarget } from '../voice/command-interpreter.js';
+import { matchGameTemplate, inferOsintTarget } from '../core/intent-keywords.js';
 
 export function registerBuiltins(registry, ctx) {
   const { ai, vision, voice, avatar, audio, ui } = ctx;
@@ -1016,6 +1016,164 @@ export function registerBuiltins(registry, ctx) {
           return `⚠ Couldn't generate that: ${res?.message || 'unknown error'}\n\nTip: “play snake” builds an instant classic with no AI wait.`;
         }
         return card(res.game, 'Created');
+      },
+    }],
+  });
+
+  /* ── NOVA Game Forge (parallel to /gamegen; bigger, planned builds) ── */
+  const FORGE_JOB_KEY = 'aura.forge.lastJob';
+  registry.register({
+    id: 'forge', name: 'Game Forge', description: 'Plan, build, test, revise and export a browser game.',
+    commands: [{
+      name: 'forge', usage: '/forge <idea> | status | edit <change> | undo | export | demo | list',
+      help: 'Build a game from a description (Arena AI or local model), with revisions and versions',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const say = (t) => { try { ui?.voice?.output?.speak?.(t); } catch {} };
+        const raw = String(args || '').trim();
+        const low = raw.toLowerCase();
+
+        const PROJECT_KEY = 'aura.forge.lastProject';
+        const lastProject = () => { try { return localStorage.getItem(PROJECT_KEY) || ''; } catch { return ''; } };
+        const rememberProject = (id) => { try { localStorage.setItem(PROJECT_KEY, id || ''); } catch {} };
+
+        async function waitJob(jobId, ms) {
+          const until = Date.now() + (ms || 45000);
+          let job = null;
+          while (Date.now() < until) {
+            const r = await act('forge_job', { jobId });
+            job = r && r.job;
+            if (!job) return null;
+            if (job.status !== 'running') return job;
+            await new Promise((res) => setTimeout(res, 1500));
+          }
+          return job;
+        }
+
+        function report(job) {
+          if (!job) return '⚠ Lost track of that build — open [/forge](/forge) to see it.';
+          const lines = (job.steps || []).slice(-4).map((s) => `- ${s.text}`);
+          const p = job.project;
+          const status = p ? p.status : job.status;
+          const head = status === 'build_failed'
+            ? `⚠ **Build failed**${job.error ? `: ${job.error}` : ''}`
+            : `✅ **${status.replace(/_/g, ' ')}**`;
+          const links = p
+            ? `\n\n[Play](${p.playUrl}) · [Preview](${p.previewUrl}) · [Forge](${'/forge'})`
+            : '';
+          const stuck = job.status === 'running'
+            ? '\n\nStill building in the background — say “forge status” or open [/forge](/forge).'
+            : '';
+          return `${head}\n${lines.join('\n')}${links}${stuck}`;
+        }
+
+        // no args → status + help
+        if (!raw) {
+          const caps = await act('forge_capabilities', {});
+          const ready = (caps?.providers || []).filter((p) => p.available).map((p) => p.label);
+          let out = '🛠 **Game Forge** — describe a game and I plan, build, validate and version it.\n\n'
+            + '`/forge <idea>` · `/forge demo` · `/forge edit <change>` · `/forge undo` · `/forge export`\n\n'
+            + (ready.length ? `Providers ready: ${ready.join(', ')}.` : 'No provider ready — add an Arena key on the [/forge](/forge) page or start local Ollama.');
+          const pid = lastProject();
+          if (pid) {
+            const g = await act('forge_get', { id: pid });
+            if (g?.ok) out += `\n\nCurrent project: **${g.project.title}** (v${g.project.currentVersion}, ${g.project.status}).`;
+          }
+          return out;
+        }
+
+        if (low === 'status') {
+          const jid = (() => { try { return localStorage.getItem(FORGE_JOB_KEY) || ''; } catch { return ''; } })();
+          if (jid) {
+            const job = await act('forge_job', { jobId: jid });
+            if (job?.ok) return report(job.job);
+          }
+          const pid = lastProject();
+          if (!pid) return 'No Forge build yet — say “forge <your game idea>”.';
+          const g = await act('forge_get', { id: pid });
+          if (!g?.ok) return '⚠ Could not read that project.';
+          const files = (g.project.files || []).length;
+          return `🛠 **${g.project.title}** — ${g.project.status}, v${g.project.currentVersion}, ${files} file(s).`
+            + `\n\n[Play](${g.project.playUrl}) · [Forge](${'/forge'})`;
+        }
+
+        if (low === 'list') {
+          const r = await act('forge_list', {});
+          const list = (r?.projects || []);
+          if (!list.length) return 'No Forge projects yet — say “forge <your game idea>”.';
+          return '🛠 **Forge projects**\n' + list.slice(0, 8).map((p) =>
+            `- **${p.title}** — ${p.status}, v${p.currentVersion}`).join('\n')
+            + '\n\nEverything lives on the [/forge](/forge) page.';
+        }
+
+        if (low === 'demo' || low === 'echo') {
+          ui?.pushSystemMessage?.('🛠 Building the bundled **ECHO** reference project through the full pipeline…');
+          const r = await act('forge_demo', {});
+          if (!r?.ok) return `⚠ ${r?.message || 'Could not start the demo.'}`;
+          const job = await waitJob(r.jobId, 40000);
+          if (job?.projectId) rememberProject(job.projectId);
+          say(job?.project ? 'ECHO is built and tested.' : 'ECHO is building.');
+          return report(job);
+        }
+
+        if (low === 'undo' || /^undo/.test(low)) {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const r = await act('forge_undo', { id: pid });
+          if (!r?.ok) return `⚠ ${r.message || 'Nothing to undo.'}`;
+          say('Reverted to the previous version.');
+          return `↩️ Restored **v${r.restoredFrom}** as v${r.version}. [Play](${r.project.playUrl})`;
+        }
+
+        if (low === 'export') {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const r = await act('forge_export', { id: pid });
+          if (!r?.ok) return `⚠ ${r.message || 'Export failed.'}`;
+          say('Exported. The download is starting.');
+          return `📦 ${r.message}\n\n[Download ZIP](${r.download})`;
+        }
+
+        const edit = /^edit\s+(.+)$/.exec(raw);
+        if (edit) {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const change = edit[1].trim();
+          ui?.pushSystemMessage?.(`🛠 Changing the game: “${change}” — a checkpoint is saved first.`);
+          const r = await act('forge_modify', { id: pid, request: change });
+          if (!r?.ok) return `⚠ ${r.message || 'Could not start that change.'}`;
+          const job = await waitJob(r.jobId, 60000);
+          say(job?.status === 'done' ? 'Change applied.' : 'The change needs another look.');
+          return report(job);
+        }
+
+        // anything else is the idea itself
+        const idea = raw.slice(0, 1200);
+        ui?.pushSystemMessage?.(`🛠 Planning “${idea}” — spec, build, validation and a test run. This can take a few minutes.`);
+        say('Planning your game.');
+        const r = await act('forge_create', { idea });
+        if (!r?.ok) return `⚠ ${r.message || 'Could not start the build.'}`;
+        try { localStorage.setItem(FORGE_JOB_KEY, r.jobId); } catch {}
+        const job = await waitJob(r.jobId, 45000);
+        if (job?.projectId) rememberProject(job.projectId);
+        say(job && job.status !== 'running'
+          ? (job.status === 'error' ? 'The build failed. Details are on the Forge page.'
+             : 'Your game is built and tested.')
+          : 'Still building — I will keep going in the background.');
+        if (job && job.status !== 'running') {
+          ui?.pushSystemMessage?.(`🛠 Forge finished — ${job.project?.status || job.status}.`);
+        }
+        return report(job);
       },
     }],
   });
