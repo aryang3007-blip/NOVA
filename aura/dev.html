@@ -222,6 +222,7 @@ fetch('/api/version', { cache: 'no-store' })
       `<div class="card"><div class="k">ERROR</div><div class="v bad">${esc(e.message)}</div></div>`;
   });
 
+  import { dbFetch } from './js/core/db-token.js';
   // ── TASK TIMELINE (episodic memory /api/db/memory/episodes) ──────────
   const tasksEl = document.getElementById('tasks');
   // source namespace → badge colour (feature/fix/safety…), matching the
@@ -272,7 +273,7 @@ fetch('/api/version', { cache: 'no-store' })
 
   async function loadTasks() {
     try {
-      const r = await fetch('/api/db/memory/episodes?limit=60', { cache: 'no-store' });
+      const r = await dbFetch('/api/db/memory/episodes?limit=60', { cache: 'no-store' });
       const d = await r.json();
       if (!r.ok || !d.ok) throw new Error(d.message || 'no episodes');
       renderTasks(d.episodes || []);

@@ -31,6 +31,8 @@ PAGES = (
      "flag": "page.games"},
     {"path": "/models", "label": "3D Models", "icon": "\U0001F9CA",
      "flag": "page.models3d"},
+    {"path": "/phase0", "label": "Phase 0 archive", "icon": "\U0001F4D6",
+     "flag": None},
 )
 
 

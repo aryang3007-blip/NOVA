@@ -6,6 +6,7 @@
  * This is the proof that the plugin path actually works.
  */
 
+import { dbFetch } from '../core/db-token.js';
 import { bus, EV } from '../core/bus.js';
 import { state } from '../core/state.js';
 import { config } from '../core/config.js';
@@ -1197,7 +1198,7 @@ export function registerBuiltins(registry, ctx) {
         if (/^status$/.test(q)) {
           let j = null;
           try {
-            const r = await fetch('/api/db/osint/runs?limit=5',
+            const r = await dbFetch('/api/db/osint/runs?limit=5',
               { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
             j = await r.json();
           } catch (e) { return `⚠ Run list failed: ${e.message}`; }
@@ -1268,7 +1269,7 @@ export function registerBuiltins(registry, ctx) {
           }
           let j = null;
           try {
-            const r = await fetch('/api/db/backup', { method: 'POST',
+            const r = await dbFetch('/api/db/backup', { method: 'POST',
               headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token }, body: '{}' });
             j = await r.json();
           } catch (e) { return `⚠ Backup failed: ${e.message}`; }

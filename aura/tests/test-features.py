@@ -1027,7 +1027,7 @@ ok("serve.py feeds the recent ring",
    "record_hit" in _serve_src)
 try:
     from server import devtools as _dt
-    ok("sitemap lists 9 pages", len(_dt.sitemap()) == 9)
+    ok("sitemap lists 10 pages (the Phase 0 archive is the 10th)", len(_dt.sitemap()) == 10)
     ok("links validation rejects js urls",
        _dt.valid_url("javascript:alert(1)") is None
        and _dt.valid_url("/games") == "/games")

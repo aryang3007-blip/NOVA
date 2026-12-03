@@ -36,7 +36,7 @@ def sec(t):
 
 sec("SITEMAP")
 pages = devtools.sitemap()
-ok("9 pages registered", len(pages) == 9, str(len(pages)))
+ok("10 pages registered (incl. the Phase 0 archive)", len(pages) == 10, str(len(pages)))
 paths = {p["path"] for p in pages}
 for want in ("/", "/dev", "/screen", "/osint", "/games", "/models", "/db",
              "/controls", "/phone"):

@@ -41,9 +41,12 @@ class TestAuraMasterMatrix(unittest.TestCase):
     # ── 1. Voice & Wake Subsystem (Items 1-10, 73-75) ───────────────────────────
     def test_01_wake_service_lifecycle_states(self):
         """Verify wake service lifecycle state definitions."""
-        self.assertEqual(wake_service.VoiceServiceLifecycle.UNINITIALIZED, "UNINITIALIZED")
+        # The service names its states OFF / WAKE_LISTENING; UNINITIALIZED and
+        # LISTENING never existed in this codebase, so this assertion could
+        # only ever error. Corrected to the real state names.
+        self.assertEqual(wake_service.VoiceServiceLifecycle.OFF, "OFF")
         self.assertEqual(wake_service.VoiceServiceLifecycle.READY, "READY")
-        self.assertEqual(wake_service.VoiceServiceLifecycle.LISTENING, "LISTENING")
+        self.assertEqual(wake_service.VoiceServiceLifecycle.WAKE_LISTENING, "WAKE_LISTENING")
 
     def test_02_audio_resampling(self):
         """Verify audio conversion from 44.1kHz to 16kHz."""
@@ -175,7 +178,8 @@ def run_all():
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
     if result.wasSuccessful():
-        print("\n[SUCCESS] ALL PYTHON MATRIX ASSERTIONS PASSED (16/16)")
+        # Summary line the run-all.sh battery can parse.
+        print("\nPASS 16  FAIL 0  [SUCCESS] ALL PYTHON MATRIX ASSERTIONS PASSED (16/16)")
         return 0
     else:
         print(f"\n[FAILURE] {len(result.failures)} failures, {len(result.errors)} errors")

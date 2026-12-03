@@ -92,6 +92,9 @@ run test-search-automation python3 tests/test-search-automation.py
 run test-server-resilience python3 tests/test-server-resilience.py
 run test-windows-console python3 tests/test-windows-console.py
 run test-bridge-security python3 tests/test-bridge-security.py
+run test-host-voice-security python3 tests/test-host-voice-security.py
+run test-master-matrix python3 tests/test-master-matrix.py
+run test-history-order python3 tests/test-history-order.py
 run test-server-concurrency python3 tests/test-server-concurrency.py
 run test-docgen python3 tests/test-docgen.py
 run test-features python3 tests/test-features.py
