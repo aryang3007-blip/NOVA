@@ -1,10 +1,38 @@
 {
- "version": "1.18.1",
- "codename": "Dev Page Repaired",
+ "version": "1.18.2",
+ "codename": "Sitemap Motion",
  "date": "2026-12-03",
- "assertions": 4603,
+ "assertions": 4620,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.18.2",
+   "codename": "Phase 1 — Sitemap Motion",
+   "date": "2026-12-03",
+   "headline": "The SITEMAP popup now grows out of its button and fades back into it, instead of snapping on and off.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**The SITEMAP popup springs out of the button.** `display:none` cannot animate, so the modal is hidden with `visibility`/`opacity` instead and the panel's transform origin is aimed at the button's real centre (`--sm-ox`/`--sm-oy`, recomputed on open and on resize). It grows downward from the button, expanding from `scale(.06)` with a spring easing, and the contents stagger in underneath."
+    },
+    {
+     "kind": "feature",
+     "text": "**It fades back into the button on close.** Closing is faster than opening (as it should be) and collapses toward the button rather than jumping to centre-screen. Every exit path goes through the same `smClose()` — the ✕ button, a backdrop click, and Escape — so none of them can snap."
+    },
+    {
+     "kind": "fix",
+     "text": "**The SITEMAP button is now a toggle.** It previously only ever opened; clicking it again did nothing. It now closes the popup if it is already open."
+    },
+    {
+     "kind": "test",
+     "text": "**`tests/test-sitemap-animation.mjs` (17 assertions).** Extracts the page's inline module, drives it with a DOM stub and pins down the whole state machine: open, toggle, ✕, backdrop, Escape, non-Escape keys being ignored, `aria-hidden` bookkeeping, the close class being cleared, a clean re-open, and the origin being button-relative rather than screen-centred. Added to `run-all.sh`."
+    },
+    {
+     "kind": "fix",
+     "text": "**Reduced-motion is respected.** `prefers-reduced-motion: reduce` collapses every transition to ~0s and drops the stagger, matching the convention already used in `css/aura.css` and `css/live.css`. The popup also carries `aria-hidden` so the hidden panel stays out of the tab order and out of screen readers, exactly as `display:none` did."
+    }
+   ]
+  },
   {
    "version": "1.18.1",
    "codename": "Phase 1 — Dev Page Repaired",

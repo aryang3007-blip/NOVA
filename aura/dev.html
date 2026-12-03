@@ -68,11 +68,65 @@
   .collapsed .rel-b,.collapsed .rel-head{display:none}
   .chev{color:var(--dim);font-size:.7rem;transition:transform .15s}
   .collapsed .chev{transform:rotate(-90deg)}
-  /* sitemap popup */
-  .sm-hidden{display:none!important}
+  /* sitemap popup — grows out of the SITEMAP button and fades away again.
+     `display:none` can never animate, so the modal stays in the layout tree
+     and is hidden with visibility + opacity instead. The resting state is
+     still `visibility:hidden`, so it stays out of the tab order and out of
+     screen readers exactly as display:none did. */
   #sitemap-modal{position:fixed;inset:0;z-index:50;display:flex;
     align-items:center;justify-content:center;padding:18px;
-    background:rgba(3,5,10,.78)}
+    align-items:flex-start;
+    visibility:hidden;opacity:0;
+    background:rgba(3,5,10,0);
+    /* where the bubble should appear to come from — set by JS to the
+       SITEMAP button's centre; this fallback is the top-right corner */
+    --sm-ox:calc(50% - 84px); --sm-oy:18px;
+    transition:opacity .22s ease, visibility 0s linear .22s,
+               background-color .22s ease}
+  #sitemap-modal.sm-open{
+    visibility:visible;opacity:1;
+    background:rgba(3,5,10,.78);
+    transition:opacity .22s ease, visibility 0s linear 0s,
+               background-color .22s ease}
+
+  .sm-box{transform-origin:top right}
+  #sitemap-modal .sm-box{
+    transform:translate(var(--sm-ox),var(--sm-oy)) scale(.06);
+    opacity:0;
+    border-radius:26px;
+    transition:transform .34s cubic-bezier(.16,1,.3,1), opacity .18s ease,
+               border-radius .34s ease}
+  #sitemap-modal.sm-open .sm-box{
+    transform:translate(0,0) scale(1);
+    opacity:1;border-radius:14px;
+    transition:transform .34s cubic-bezier(.16,1,.3,1), opacity .2s ease .04s,
+               border-radius .34s ease}
+
+  /* Close: quicker, and it collapses back toward the button it came from. */
+  #sitemap-modal.sm-closing .sm-box{
+    transform:translate(calc(var(--sm-ox) * .55),calc(var(--sm-oy) * .55)) scale(.82);
+    opacity:0;
+    transition:transform .2s cubic-bezier(.4,0,1,1), opacity .18s ease}
+
+  /* Items inside stagger in, so the panel feels like it assembles itself. */
+  #sitemap-modal.sm-open .sm-body > *{
+    animation:sm-rise .3s cubic-bezier(.16,1,.3,1) backwards}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(1){animation-delay:.04s}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(2){animation-delay:.07s}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(3){animation-delay:.1s}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(4){animation-delay:.13s}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(5){animation-delay:.16s}
+  #sitemap-modal.sm-open .sm-body > *:nth-child(n+6){animation-delay:.19s}
+  @keyframes sm-rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+
+  /* The panel is top-anchored so the bubble grows DOWNWARD out of the
+     button rather than ballooning from the centre of the screen. */
+  .sm-box{margin-top:2px}
+
+  @media (prefers-reduced-motion:reduce){
+    #sitemap-modal,#sitemap-modal .sm-box{transition-duration:.001s!important}
+    #sitemap-modal.sm-open .sm-body > *{animation:none}
+  }
   .sm-box{width:min(760px,96vw);max-height:90vh;display:flex;
     flex-direction:column;background:var(--bg-1);
     border:1px solid var(--brd);border-radius:14px;overflow:hidden}
@@ -139,7 +193,7 @@
     </div>
   </div>
 
-  <div id="sitemap-modal" class="sm-hidden">
+  <div id="sitemap-modal" aria-hidden="true">
     <div class="sm-box">
       <div class="sm-head">
         <strong>🧭 NOVA map</strong>
@@ -353,17 +407,47 @@ fetch('/api/version', { cache: 'no-store' })
       loadLinks();
     } catch (e) { err.textContent = e.message; }
   });
-  document.getElementById("sitemap-btn").addEventListener("click", () => {
-    smModal.classList.remove("sm-hidden");
+  const smBtn = document.getElementById("sitemap-btn");
+
+  /* Point the bubble's origin at the SITEMAP button, so the panel visually
+     grows OUT OF the button on any screen size / scroll position. */
+  function smAim() {
+    const r = smBtn.getBoundingClientRect();
+    const b = smModal.getBoundingClientRect();
+    const cx = r.left + r.width / 2 - (b.left + b.width / 2);
+    const cy = r.top + r.height / 2 - (b.top + b.height / 2);
+    smModal.style.setProperty("--sm-ox", cx + "px");
+    smModal.style.setProperty("--sm-oy", cy + "px");
+  }
+
+  let smOpenTimer = null;
+  function smOpen() {
+    clearTimeout(smOpenTimer);
+    smAim();
+    smModal.classList.remove("sm-closing");
+    smModal.classList.add("sm-open");
+    smModal.setAttribute("aria-hidden", "false");
     loadSitemap(); loadLinks();
+  }
+  function smClose() {
+    if (!smModal.classList.contains("sm-open")) return;
+    smModal.classList.remove("sm-open");
+    smModal.classList.add("sm-closing");
+    smModal.setAttribute("aria-hidden", "true");
+    // drop .sm-closing once the shorter close transition has finished
+    smOpenTimer = setTimeout(() => smModal.classList.remove("sm-closing"), 220);
+  }
+
+  smBtn.addEventListener("click", () => {
+    if (smModal.classList.contains("sm-open")) smClose(); else smOpen();
   });
-  document.getElementById("sitemap-close").addEventListener("click", () =>
-    smModal.classList.add("sm-hidden"));
-  smModal.addEventListener("click", (e) => {
-    if (e.target === smModal) smModal.classList.add("sm-hidden");
-  });
+  document.getElementById("sitemap-close").addEventListener("click", smClose);
+  smModal.addEventListener("click", (e) => { if (e.target === smModal) smClose(); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") smModal.classList.add("sm-hidden");
+    if (e.key === "Escape") smClose();
+  });
+  window.addEventListener("resize", () => {
+    if (smModal.classList.contains("sm-open")) smAim();
   });
 
   /* ── code explorer ── */
