@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECHO — a time-loop puzzle</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<canvas id="view" width="960" height="540"></canvas>
+<div id="hud">
+  <div class="line" id="hud-title">ECHO</div>
+  <div class="line dim">Plates <span id="plates">0 / 2</span> · Resets <span id="resets">0</span></div>
+  <div class="line dim" id="hud-objective">Stand on a plate. Press R to leave an echo behind.</div>
+</div>
+<div id="banner" class="hidden"></div>
+<div id="lock" class="overlay">
+  <h1>ECHO</h1>
+  <p>WASD move · mouse look · Space jump · E interact · <b>R reset the room</b></p>
+  <p class="dim">Every reset leaves a translucent echo of your last attempt,<br>
+  repeating exactly what you did. Two plates must be held at once.<br>
+  You cannot be in two places — but your ghosts can.</p>
+  <button id="begin">Click to enter</button>
+</div>
+<div id="done" class="overlay hidden">
+  <h1>ROOM CLEARED</h1>
+  <p id="done-stats"></p>
+  <button id="again">Reset the timeline</button>
+</div>
+<script src="assets/game.js"></script>
+</body>
+</html>

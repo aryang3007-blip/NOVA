@@ -43,9 +43,10 @@
  * @module ai/screen-agent
  */
 
-import { getProvider, ollama } from './providers.js';
+import { getProvider, ollama, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
 import { bus, EV } from '../core/bus.js';
 import { config } from '../core/config.js';
+import { buildChain, runWithMainFallback } from './failover.js';
 
 /**
  * Small image→text / OCR-capable models, cheapest first. Matched against the
@@ -76,9 +77,13 @@ export const OCR_CANDIDATES = [
  */
 export const WEAK_READERS = /moondream|blip|vit-gpt2/i;
 
-/** Grid used for coarse spatial reference. */
-export const GRID_COLS = 12;
-export const GRID_ROWS = 8;
+/**
+ * Grid used for coarse spatial reference. 16x10: the 12x8 grid was missing
+ * small buttons (a target could hide inside one coarse cell), so cells are
+ * now ~80x72px on a 1280x720 frame — still readable labels, much finer aim.
+ */
+export const GRID_COLS = 16;
+export const GRID_ROWS = 10;
 
 /** Questions that genuinely need pixels, not just text. */
 const NEEDS_REAL_VISION =
@@ -179,8 +184,8 @@ export class ScreenAgent {
    * a local model is the offline fallback — behaviour on a machine with no
    * keys configured is unchanged.
    *
-   * Order: pinned visionProvider → current cloud chat provider → any keyed
-   * cloud provider in quality order → null (use local).
+   * Order: pinned visionProvider → fastest keyed cloud vision (measured
+   * bench ms, else static speed hints) → null (use local).
    *
    * @returns {{p:object, id:string, model:string, key:string|undefined}|null}
    */
@@ -192,20 +197,24 @@ export class ScreenAgent {
       const p = getProvider(id);
       if (!p || p.id === 'ollama') return null;
       if (p.needsKey && !cfg?.getKey?.(p.id)) return null;
+      // The pinned model belongs to the pinned provider only — sending a
+      // Gemini model name to OpenAI (old auto behaviour) just 404s.
+      const pinned = (vPref !== 'auto' && id === vPref) ? vModel : '';
       return { p, id: p.id, key: p.needsKey ? cfg.getKey(p.id) : undefined,
-               model: vModel || p.defaultModel };
+               model: pinned || VISION_DEFAULTS[id] || p.defaultModel };
     };
     if (vPref && vPref !== 'auto' && vPref !== 'ollama' && vPref !== 'local') {
       const r = ready(vPref);
       if (r) return r;
     }
-    const cur = this.ai?.resolvedProvider;
-    if (cur && cur !== 'local' && cur !== 'ollama') {
-      const r = ready(cur);
-      if (r) return r;
-    }
-    for (const id of ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']) {
-      const r = ready(id);
+    // Auto = fastest keyed cloud vision. Measured bench ms first, static
+    // speed hints until then. Ollama is never auto-picked (offline fallback).
+    const bench = cfg?.get?.('visionBench') || {};
+    const cands = ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']
+      .map((id) => ({ provider: id, model: VISION_DEFAULTS[id] || getProvider(id)?.defaultModel }))
+      .filter((c) => c.model && ready(c.provider));
+    for (const c of rankVisionCandidates(cands, bench)) {
+      const r = ready(c.provider);
       if (r) return r;
     }
     return null;
@@ -224,17 +233,45 @@ export class ScreenAgent {
     const t0 = Date.now();
     let out = '';
     if (backend) {
-      try {
-        for await (const d of backend.p.stream({
+      // THE CONTAINER: the main pipeline (the pick above — the user's model
+      // on the user's key) runs FIRST and LAST; the failover box only fills
+      // the middle (vision-capable only — a text model never sees the
+      // screenshot), and only when a tier can actually run. The offline
+      // model still rides dead last when one was offered.
+      const cfg = this.config || config;
+      const tp0 = getProvider(backend.id);
+      const mainCall = async (signal) => {
+        let text = '';
+        for await (const d of tp0.stream({
           messages: [{ role: 'user', content: prompt }],
-          model: backend.model, key: backend.key, images: [image], temperature,
-        })) out += d;
-      } catch (err) {
-        trace?.fail(stageLabel, String(err?.message || err));
-        return { ok: false, message: `${stageLabel} failed via ${backend.id}: ${err?.message || err}` };
+          model: backend.model, key: backend.key, images: [image], temperature, signal,
+        })) text += d;
+        return text;
+      };
+      const chain = buildChain({ provider: backend.id, model: backend.model,
+                                 images: true, localModel: localPick || '', cfg,
+                                 includeTier1: false });
+      const res = await runWithMainFallback({
+        main: mainCall, chain,
+        call: (t, signal) => {
+          const tp = getProvider(t.provider) || tp0;
+          const tkey = tp.needsKey ? cfg.getKey(tp.id) : undefined;
+          return tp.stream({
+            messages: [{ role: 'user', content: prompt }],
+            model: t.model, key: tkey, images: [image], temperature, signal,
+          });
+        },
+        trace, label: backend.id,
+      });
+      if (!res.ok) {
+        trace?.fail(stageLabel, res.message);
+        return { ok: false, message: `${stageLabel} failed: ${res.message}` };
       }
-      return { ok: true, text: out.trim(), model: `${backend.id}:${backend.model}`,
-               ms: Date.now() - t0, via: 'cloud' };
+      const who = res.tier > 1 ? res.provider : backend.id;
+      return { ok: true, text: res.text,
+               model: res.tier > 1 ? `${res.provider}:${res.model}` : `${backend.id}:${backend.model}`,
+               ms: Date.now() - t0, via: who === 'ollama' ? 'local' : 'cloud',
+               tier: res.tier, mainAttempt: res.mainAttempt };
     }
     if (!localPick) {
       return { ok: false,
@@ -412,7 +449,7 @@ export class ScreenAgent {
     const modelUsed = read.model;
     trace?.ok('Model replied', out.slice(0, 80) || '(empty)');
 
-    const cell = /\b([A-L])\s*-?\s*([1-8])\b/i.exec(out);
+    const cell = /\b([A-P])\s*-?\s*(10|[1-9])\b/i.exec(out);
     if (!cell || /NOTFOUND/i.test(out)) {
       trace?.warn('Parse cell', 'no valid grid reference in the reply');
       return { ok: false, message: `Could not find “${target}” on the shared screen.\n\nModel said: ${out.trim().slice(0, 120) || '(nothing)'}` };
@@ -495,6 +532,62 @@ export class ScreenAgent {
   matchShortcut(instruction) {
     const t = String(instruction || '');
     for (const s of ScreenAgent.SHORTCUTS) if (s.rx.test(t)) return { steps: s.steps, why: s.why };
+    return null;
+  }
+
+  /**
+   * Deterministic action phrasing. Conservative on purpose: ASK stays ASK
+   * unless the text is clearly telling AURA to DO something.
+   */
+  static ACTION_HINTS = [
+    // Specific shapes first; the bare leading verb is the last resort.
+    { rx: /\b(click|tap|press|double[-\s]?click|right[-\s]?click)\b.{0,40}\b(button|link|icon|tab|menu|item|field|box|cell|window|dialog)\b/i, kind: 'click' },
+    { rx: /\b(type|write|enter|fill in)\b.{0,40}\b(text|field|box|search|password|name|email|form|address|message)\b/i, kind: 'type' },
+    { rx: /\b(open|go to|visit|navigate to|browse to)\b.{0,12}(https?:\/\/|[\w-]+\.(com|org|net|io|dev|gov|edu|in|co|ai|info|app)\b)/i, kind: 'browse' },
+    { rx: /\b(search|google|look up)\b.{0,12}\bfor\b/i, kind: 'search' },
+    { rx: /^(?:please\s+)?(click|tap|press|hit|push|open|close|scroll|type|write|enter|fill|select|drag|launch|start|save|copy|paste|undo|refresh|reload|shut|check|uncheck|toggle)\b/i, kind: 'command' },
+  ];
+
+  /**
+   * Is this text asking to DO something (→ ACT) or to KNOW something (→ ASK)?
+   * @returns {{actionable:boolean, kind:string|null, goal:string, shortcut:{steps:Array<object>,why:string}|null}}
+   */
+  interpretAction(text) {
+    const t = String(text || '').trim();
+    const no = { actionable: false, kind: null, goal: t, shortcut: null };
+    if (!t) return no;
+    // Questions stay questions — even when they mention actions.
+    if (/^(what|where|why|when|which|who|how|is|are|was|were|do|does|did|can|could|should)\b/i.test(t)
+        && /\?\s*$/.test(t)) return no;
+    const sc = this.matchShortcut(t);
+    if (sc) return { actionable: true, kind: 'shortcut', goal: t, shortcut: sc };
+    for (const h of ScreenAgent.ACTION_HINTS) {
+      if (h.rx.test(t)) return { actionable: true, kind: h.kind, goal: t, shortcut: null };
+    }
+    return no;
+  }
+
+  /**
+   * Pull a web goal out of an instruction: an explicit URL/domain, or a
+   * "search for X" query. UI-element phrasing ("find the Save button") and
+   * "on this page" are NOT web goals.
+   * @returns {{url:string, kind:'url'|'search'}|null}
+   */
+  static webGoalOf(text) {
+    const t = String(text || '');
+    if (!t.trim()) return null;
+    const direct = /\bhttps?:\/\/[^\s)>\]]+/i.exec(t);
+    if (direct) return { url: direct[0], kind: 'url' };
+    const nav = /\b(?:open|visit|go to|navigate to|browse to)\s+((?:[\w-]+\.)+(?:com|org|net|io|dev|gov|edu|in|co|ai|info|app)\b[^\s)>\]]*)/i.exec(t);
+    if (nav) return { url: 'https://' + nav[1], kind: 'url' };
+    if (/\bon (this )?page\b/i.test(t)) return null;
+    const q = /\b(?:search|google|look up|find)\b(?:\s+(?:for|about))?\s+(.+?)(?:\s+on (?:google|the web|duckduckgo))?\s*$/i.exec(t);
+    if (q) {
+      const query = q[1].trim();
+      if (query.length > 1 && !/\b(button|link|icon|menu|cell|field|dialog|window|tab)\b/i.test(query)) {
+        return { url: 'https://duckduckgo.com/?q=' + encodeURIComponent(query), kind: 'search' };
+      }
+    }
     return null;
   }
 
@@ -852,7 +945,7 @@ export async function overlayGrid(dataUrl, w, h) {
 export function parseGridRefs(text) {
   const out = [];
   for (const line of String(text || '').split('\n')) {
-    const m = /^(.*?)\s*\[\s*([A-L])\s*([1-8])\s*\]\s*$/i.exec(line.trim());
+    const m = /^(.*?)\s*\[\s*([A-P])\s*(10|[1-9])\s*\]\s*$/i.exec(line.trim());
     if (m && m[1].trim()) {
       out.push({ text: m[1].trim(), col: m[2].toUpperCase().charCodeAt(0) - 65, row: +m[3] - 1 });
     }
@@ -951,8 +1044,8 @@ export function salvageFromProse(text) {
   const steps = [];
 
   // A named grid cell anywhere in the reply is a strong signal.
-  const cell = /\bcell\s*([A-L])\s*-?\s*(\d{1,2})\b/i.exec(t)
-            || /\b([A-L])\s?(\d{1,2})\b(?=[^\w]*(?:cell|square|grid)?)/.exec(t);
+  const cell = /\bcell\s*([A-P])\s*-?\s*(\d{1,2})\b/i.exec(t)
+            || /\b([A-P])\s?(\d{1,2})\b(?=[^\w]*(?:cell|square|grid)?)/.exec(t);
 
   const clickWord = /\b(click|press|tap|select|choose|hit)\b/i.exec(t);
   if (clickWord && cell) {

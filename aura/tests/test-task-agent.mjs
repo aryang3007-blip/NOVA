@@ -10,7 +10,9 @@
  */
 
 import { TaskAgent, normaliseAction, describeAction,
+         rateLimitDelayMs, streamWithRateLimitRetry,
          AGENT_ACTIONS, HARD_MAX_STEPS } from '../js/ai/task-agent.js';
+import { config } from '../js/core/config.js';
 
 let p = 0, f = 0; const fails = [];
 const ok = (n, c, d = '') => { c ? (p++, console.log(`  \x1b[32m✓\x1b[0m ${n}${d ? `  \x1b[90m${d}\x1b[0m` : ''}`))
@@ -159,9 +161,14 @@ sec('SAFETY — a misbehaving model cannot run away');
      r.steps === HARD_MAX_STEPS, `${r.steps} vs ${HARD_MAX_STEPS}`);
 }
 {
-  // The user says no on the first action.
+  // The user says no on the first action — with popups ON. (Trusted
+  // autonomous mode deliberately bypasses confirm; that is the default the
+  // pipeline runs on, so this case opts back into asking first.)
+  const prevAutonomous = config.data.trustedAutonomous;
+  config.data.trustedAutonomous = false;
   const { agent, calls } = scripted([{ action: 'open_app', app: 'whatsapp' }]);
   const r = await agent.run('open whatsapp', { trace: null, maxSteps: 6, confirm: async () => false });
+  config.data.trustedAutonomous = prevAutonomous;
   ok('declining an action aborts the whole task', !r.ok, r.message);
   ok('and NOTHING was executed', calls.length === 0, JSON.stringify(calls));
   ok('the refusal is explained', /cancel/i.test(r.message), r.message);
@@ -199,6 +206,52 @@ sec('SAFETY — a misbehaving model cannot run away');
   agent.cancel();
   const r = await p;
   ok('cancel() stops the loop', !r.ok && /cancel/i.test(r.message), r.message);
+}
+
+/* ══════════════ RATE-LIMIT RETRY ══════════════ */
+sec('RATE LIMITS — ride out 429s, fail fast on everything else');
+
+{
+  const e429 = new Error('Gemini HTTP 429 — rate limited or out of quota. Please retry in 14.6s.');
+  ok('429 with a hint honours the hint', rateLimitDelayMs(e429) === 14600, String(rateLimitDelayMs(e429)));
+  ok('bare 429 waits the default 15s', rateLimitDelayMs(new Error('HTTP 429')) === 15000);
+  ok('quota language counts', rateLimitDelayMs(new Error('Quota exceeded for metric X')) === 15000);
+  ok('absurd hints are capped at 60s',
+     rateLimitDelayMs(new Error('429 — retry in 300s')) === 60000);
+  ok('auth errors are NOT retried', rateLimitDelayMs(new Error('HTTP 401 — check your API key')) === null);
+  ok('bad model names are NOT retried', rateLimitDelayMs(new Error('HTTP 404 — model name may be wrong')) === null);
+  ok('empty errors are NOT retried', rateLimitDelayMs(null) === null);
+}
+{
+  // Fail twice with 429, then succeed: the caller sees one clean reply.
+  let attempts = 0;
+  const waits = [];
+  const flaky = async function* () {
+    attempts++;
+    if (attempts < 3) throw new Error('HTTP 429 — retry in 0.02s');
+    yield '{"action":"done"'; yield ',"reason":"ok"}';
+  };
+  const r = await streamWithRateLimitRetry(() => flaky(), { sleepFn: async (ms) => waits.push(ms) });
+  ok('flaky stream succeeds after retries', r.ok && r.raw.includes('"done"'), r.raw);
+  ok('…with two backoffs', attempts === 3 && waits.length === 2, JSON.stringify(waits));
+}
+{
+  // Non-rate errors throw immediately — no waiting, no retry.
+  let attempts = 0;
+  const bad = async function* () { attempts++; throw new Error('HTTP 401 — nope'); yield 'x'; };
+  let threw = null;
+  try { await streamWithRateLimitRetry(() => bad(), { sleepFn: async () => { throw new Error('should not sleep'); } }); }
+  catch (e) { threw = e; }
+  ok('401 throws on the first try', attempts === 1 && /401/.test(threw?.message || ''));
+}
+{
+  // Persistent 429: bounded tries, then the error surfaces.
+  let attempts = 0;
+  const down = async function* () { attempts++; throw new Error('429 — retry in 0.01s'); yield 'x'; };
+  let threw = null;
+  try { await streamWithRateLimitRetry(() => down(), { maxTries: 2, sleepFn: async () => {} }); }
+  catch (e) { threw = e; }
+  ok('persistent 429 gives up after maxTries', attempts === 2 && /429/.test(threw?.message || ''));
 }
 
 console.log(`\n${'─'.repeat(56)}`);

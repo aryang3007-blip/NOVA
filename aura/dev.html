@@ -68,6 +68,38 @@
   .collapsed .rel-b,.collapsed .rel-head{display:none}
   .chev{color:var(--dim);font-size:.7rem;transition:transform .15s}
   .collapsed .chev{transform:rotate(-90deg)}
+  /* sitemap popup */
+  .sm-hidden{display:none!important}
+  #sitemap-modal{position:fixed;inset:0;z-index:50;display:flex;
+    align-items:center;justify-content:center;padding:18px;
+    background:rgba(3,5,10,.78)}
+  .sm-box{width:min(760px,96vw);max-height:90vh;display:flex;
+    flex-direction:column;background:var(--bg-1);
+    border:1px solid var(--brd);border-radius:14px;overflow:hidden}
+  .sm-head{display:flex;justify-content:space-between;align-items:center;
+    padding:.7rem 1rem;border-bottom:1px solid var(--hair)}
+  .sm-body{padding:.4rem 1rem 1.2rem;overflow-y:auto}
+  .sm-body h2{margin:1.2rem 0 .6rem}
+  .sm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.55rem}
+  .sm-page{display:flex;align-items:center;gap:.5rem;background:var(--bg-2);
+    border:1px solid var(--brd);border-radius:10px;padding:.5rem .65rem;font-size:.82rem}
+  .sm-page .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sm-page code{font-size:.68rem}
+  .sm-page a{margin-left:auto;white-space:nowrap}
+  .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .dot.on{background:var(--ok)} .dot.off{background:var(--danger)}
+  .sm-row{display:flex;gap:.6rem;align-items:baseline;font-size:.8rem;
+    padding:.3rem 0;border-bottom:1px solid var(--hair)}
+  .sm-row code{flex:1;overflow-wrap:anywhere}
+  .mchip{font-family:var(--mono);font-size:.62rem;color:var(--accent);
+    background:rgba(var(--accent-rgb),.1);padding:.1rem .4rem;border-radius:4px;flex:none}
+  .sm-add{display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.4rem}
+  .sm-add input{font:inherit;font-size:.82rem;color:var(--text);background:var(--bg-2);
+    border:1px solid var(--brd);border-radius:8px;padding:.45rem .6rem}
+  #sm-label{flex:1;min-width:120px} #sm-url{flex:2;min-width:180px}
+  .sm-del{cursor:pointer;background:none;border:none;color:var(--danger);font-size:.85rem}
+  #sm-add-err{color:var(--danger);margin-bottom:.3rem}
+
 </style>
 </head>
 <body>
@@ -76,12 +108,59 @@
     <h1>AURA <small>Adaptive Unified Response Assistant</small></h1>
     <span class="ver" id="ver">…</span>
     <span class="code" id="codename"></span>
+    <button id="sitemap-btn" class="tag" style="cursor:pointer;margin-left:auto"
+            title="All pages, recent hits and your links">🧭 SITEMAP</button>
   </header>
 
   <div class="grid" id="status"></div>
 
   <h2>Release notes</h2>
   <div id="releases"></div>
+
+  <h2>Task timeline <span class="tag" style="font-size:.6rem">every agent action</span></h2>
+  <div class="code" style="margin-bottom:.6rem">
+    Each action AURA took (semantic routes, tools, docgen, research, screen, devices)
+    is recorded as an episode. <button id="tasks-refresh" class="tag" style="cursor:pointer">↻ REFRESH</button>
+  </div>
+  <div id="tasks"><div class="rel"><div class="rel-head">Loading task timeline…</div></div></div>
+
+  <h2>Code explorer <span class="tag" style="font-size:.6rem">view + edit app files</span></h2>
+  <div class="code" style="margin-bottom:.6rem">
+    Browse and edit the app&apos;s own files. Saving needs the server token (automatic on this page).
+    <span id="code-status" class="tag">…</span>
+  </div>
+  <div style="display:flex;gap:.6rem;align-items:flex-start">
+    <div id="code-tree" class="rel" style="flex:0 0 260px;max-height:420px;overflow:auto"></div>
+    <div style="flex:1;min-width:0">
+      <div class="code" style="margin-bottom:.4rem"><span id="code-path">pick a file &rarr;</span>
+        <button id="code-save" class="tag" style="cursor:pointer;float:right">SAVE</button>
+      </div>
+      <textarea id="code-text" class="code" style="width:100%;min-height:380px;resize:vertical" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <div id="sitemap-modal" class="sm-hidden">
+    <div class="sm-box">
+      <div class="sm-head">
+        <strong>🧭 NOVA map</strong>
+        <button id="sitemap-close" class="tag" style="cursor:pointer">✕ CLOSE</button>
+      </div>
+      <div class="sm-body">
+        <h2>App pages</h2>
+        <div id="sm-pages" class="sm-grid"><div class="code">Loading…</div></div>
+        <h2>Recent</h2>
+        <div id="sm-recent"><div class="code">Loading…</div></div>
+        <h2>My links</h2>
+        <div class="sm-add">
+          <input id="sm-label" type="text" maxlength="80" placeholder="Label">
+          <input id="sm-url" type="text" maxlength="500" placeholder="/in-app/path or https://…">
+          <button id="sm-add-btn" class="tag" style="cursor:pointer">＋ ADD</button>
+        </div>
+        <div id="sm-add-err" class="code"></div>
+        <div id="sm-links"><div class="code">Loading…</div></div>
+      </div>
+    </div>
+  </div>
 
   <div class="foot">
     Served by <code>serve.py</code> from <code>VERSION.json</code>.
@@ -142,6 +221,202 @@ fetch('/api/version', { cache: 'no-store' })
     document.getElementById('status').innerHTML =
       `<div class="card"><div class="k">ERROR</div><div class="v bad">${esc(e.message)}</div></div>`;
   });
+
+  // ── TASK TIMELINE (episodic memory /api/db/memory/episodes) ──────────
+  const tasksEl = document.getElementById('tasks');
+  // source namespace → badge colour (feature/fix/safety…), matching the
+  // release-note palette already defined above.
+  const taskKind = (s) => {
+    const v = String(s || '').toLowerCase();
+    if (v.includes('screen') || v.includes('vision')) return 'safety';
+    if (v.includes('fail') || v.includes('deny') || v.includes('reject')) return 'fix';
+    if (v.includes('doc') || v.includes('pptx') || v.includes('deck')) return 'feature';
+    return 'note';
+  };
+  const taskSource = (s) => {
+    const v = String(s || '').toLowerCase();
+    return v.includes('planner') ? 'runtime · planner'
+         : v.includes('semantic') ? 'core · semantic'
+         : v.includes('screen') ? 'vision · screen'
+         : v.includes('devices') ? 'vision · devices'
+         : v === 'doc-agent' ? 'docgen · agent'
+         : v || 'aura';
+  };
+
+  function renderTasks(eps) {
+    if (!eps.length) {
+      tasksEl.innerHTML = '<div class="rel"><div class="rel-head">No agent actions recorded yet — ' +
+        'ask AURA to open an app, build a deck or research something.</div></div>';
+      return;
+    }
+    tasksEl.innerHTML = eps.map(e => `
+      <div class="rel">
+        <div class="rel-h">
+          <span class="chev">▼</span>
+          <span class="kind ${taskKind(e.source)}">${esc(taskSource(e.source)).toUpperCase()}</span>
+          <span class="rel-name">${esc(e.event || 'agent action')}</span>
+          <span class="rel-date">${esc(ts(e.at))}</span>
+        </div>
+        <div class="rel-head">${esc(taskSource(e.source))}</div>
+        <div class="rel-b"><p style="margin:.2rem 1rem 1rem">${esc(e.why || '')}</p></div>
+      </div>`).join('');
+    document.querySelectorAll('#tasks .rel-h').forEach(h =>
+      h.addEventListener('click', () => h.parentElement.classList.toggle('collapsed')));
+  }
+  function ts(ms) {
+    const d = new Date(ms);
+    return `${
+      String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')} ${
+      String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  async function loadTasks() {
+    try {
+      const r = await fetch('/api/db/memory/episodes?limit=60', { cache: 'no-store' });
+      const d = await r.json();
+      if (!r.ok || !d.ok) throw new Error(d.message || 'no episodes');
+      renderTasks(d.episodes || []);
+    } catch (e) {
+      tasksEl.innerHTML = `<div class="rel"><div class="rel-head">✗ ${esc(e.message)}</div></div>`;
+    }
+  }
+  document.getElementById('tasks-refresh')?.addEventListener('click', loadTasks);
+  loadTasks();
+
+  // \u2500\u2500 SITEMAP POPUP (pages + recent + personal links) \u2500\u2500────────
+  const smModal = document.getElementById("sitemap-modal");
+  function ago(ts) {
+    const s = Math.max(0, Math.round(Date.now() / 1000 - (ts || 0)));
+    if (s < 60) return s + "s ago";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    return Math.floor(s / 3600) + "h ago";
+  }
+  async function loadSitemap() {
+    const pg = document.getElementById("sm-pages");
+    const rc = document.getElementById("sm-recent");
+    try {
+      const d = await (await fetch("/api/dev/sitemap", { cache: "no-store" })).json();
+      if (!d.ok) throw new Error(d.message || "sitemap unavailable");
+      pg.innerHTML = (d.pages || []).map(p =>
+        `<div class="sm-page"><span class="dot ${p.on ? "on" : "off"}" ` +
+        `title="${p.on ? "enabled" : "turned off in Master Controls"}"></span>` +
+        `<span>${p.icon || ""} <span class="nm">${esc(p.label)}</span><br>` +
+        `<code>${esc(p.path)}</code></span>` +
+        `<a href="${esc(p.path)}" target="_blank" rel="noopener">Open \u2197</a></div>`
+      ).join("") || `<div class="code">No pages.</div>`;
+      rc.innerHTML = (d.recent || []).map(h =>
+        `<div class="sm-row"><span class="mchip">${esc(h.method)}</span>` +
+        `<code>${esc(h.path)}</code><span class="code">${h.code} \u00b7 ${ago(h.at)}</span></div>`
+      ).join("") || `<div class="code">No page hits yet this session.</div>`;
+    } catch (e) {
+      pg.innerHTML = `<div class="code">\u2717 ${esc(e.message)}</div>`;
+      rc.innerHTML = "";
+    }
+  }
+  async function loadLinks() {
+    const host = document.getElementById("sm-links");
+    try {
+      const d = await (await fetch("/api/dev/links", { cache: "no-store" })).json();
+      if (!d.ok) throw new Error(d.message || "links unavailable");
+      host.innerHTML = (d.links || []).map(l =>
+        `<div class="sm-row"><span class="nm">${esc(l.label)}</span>` +
+        `<code>${esc(l.url)}</code>` +
+        `<a href="${esc(l.url)}" target="_blank" rel="noopener">Open \u2197</a>` +
+        `<button class="sm-del" data-id="${esc(l.id)}" title="Delete">\u2715</button></div>`
+      ).join("") || `<div class="code">No personal links yet — add one above.</div>`;
+      host.querySelectorAll(".sm-del").forEach(b =>
+        b.addEventListener("click", async () => {
+          await fetch("/api/dev/links/delete", { method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: b.dataset.id }) });
+          loadLinks();
+        }));
+    } catch (e) {
+      host.innerHTML = `<div class="code">\u2717 ${esc(e.message)}</div>`;
+    }
+  }
+  document.getElementById("sm-add-btn").addEventListener("click", async () => {
+    const err = document.getElementById("sm-add-err");
+    err.textContent = "";
+    const label = document.getElementById("sm-label").value;
+    const url = document.getElementById("sm-url").value;
+    try {
+      const r = await fetch("/api/dev/links", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label, url }) });
+      const d = await r.json();
+      if (!d.ok) { err.textContent = d.message || "Could not save."; return; }
+      document.getElementById("sm-label").value = "";
+      document.getElementById("sm-url").value = "";
+      loadLinks();
+    } catch (e) { err.textContent = e.message; }
+  });
+  document.getElementById("sitemap-btn").addEventListener("click", () => {
+    smModal.classList.remove("sm-hidden");
+    loadSitemap(); loadLinks();
+  });
+  document.getElementById("sitemap-close").addEventListener("click", () =>
+    smModal.classList.add("sm-hidden"));
+  smModal.addEventListener("click", (e) => {
+    if (e.target === smModal) smModal.classList.add("sm-hidden");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") smModal.classList.add("sm-hidden");
+  });
+
+  /* ── code explorer ── */
+  const codeTree = document.getElementById("code-tree");
+  const codeText = document.getElementById("code-text");
+  const codePath = document.getElementById("code-path");
+  const codeStatus = document.getElementById("code-status");
+  let codeCurrent = "";
+  let codeDirty = false;
+  async function loadTree() {
+    codeStatus.textContent = "loading…";
+    try {
+      const d = await (await fetch("/api/dev/files", { cache: "no-store" })).json();
+      if (!d.ok) { codeStatus.textContent = "unavailable"; return; }
+      codeStatus.textContent = d.files.length + " files";
+      codeTree.innerHTML = "";
+      d.files.forEach((f) => {
+        const b = document.createElement("button");
+        b.className = "tag";
+        b.style.cssText = "display:block;width:100%;text-align:left;margin:0 0 2px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+        b.textContent = f.path;
+        b.title = f.path + " (" + f.bytes + " B)";
+        b.addEventListener("click", () => loadFile(f.path));
+        codeTree.appendChild(b);
+      });
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  }
+  async function loadFile(rel) {
+    if (codeDirty && !window.confirm("Discard unsaved changes?")) return;
+    codeStatus.textContent = "reading " + rel + "…";
+    try {
+      const d = await (await fetch("/api/dev/file?path=" + encodeURIComponent(rel), { cache: "no-store" })).json();
+      if (!d.ok) { codeStatus.textContent = d.message || "Could not read."; return; }
+      codeCurrent = d.path; codeDirty = false;
+      codePath.textContent = d.path + " (" + d.bytes + " B)";
+      codeText.value = d.text;
+      codeStatus.textContent = "loaded";
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  }
+  codeText.addEventListener("input", () => { codeDirty = true; });
+  document.getElementById("code-save").addEventListener("click", async () => {
+    if (!codeCurrent) return;
+    codeStatus.textContent = "saving…";
+    try {
+      const t = await (await fetch("/api/token", { cache: "no-store" })).json();
+      const r = await fetch("/api/dev/file", { method: "POST",
+        headers: { "Content-Type": "application/json", "X-AURA-Token": t.token || "" },
+        body: JSON.stringify({ path: codeCurrent, text: codeText.value }) });
+      const d = await r.json();
+      if (!d.ok) { codeStatus.textContent = d.message || "Could not save."; return; }
+      codeDirty = false;
+      codeStatus.textContent = "saved (" + d.bytes + " B)";
+    } catch (e) { codeStatus.textContent = "error: " + e.message; }
+  });
+  loadTree();
 </script>
 </body>
 </html>

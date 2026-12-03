@@ -183,6 +183,23 @@ export const TOOLS = {
     },
     map: p => ({ key: p.key, value: p.value }),
   },
+  use_capability: {
+    name: 'use_capability',
+    description: 'Run one of AURA\'s built-in capabilities: weather, forecast, news, stocks, crypto, forex, sports, translate, joke, fact, cocktail, entertain, workout, recipe, nutrition, random_number, random_pick, random_password, base_convert, bmi, bmr, factor, quadratic, matrix, rps, guess, hangman, wordle, trivia, qr, image_info, image_compress, image_convert, images_to_pdf, sysinfo, screenshot, files_list, files_find, files_read, files_organize, photo, app_list.',
+    action: null,
+    service: 'capability',
+    parameters: {
+      capability: { type: 'string', required: true, description: 'Capability name, e.g. "weather"' },
+      args: { type: 'string', required: false, description: 'JSON object of arguments, e.g. {"place":"Pune"}' },
+    },
+    map: p => {
+      let args = {};
+      if (p.args) { try { args = JSON.parse(p.args); } catch { args = {}; } }
+      if (args === null || typeof args !== 'object' || Array.isArray(args)) args = {};
+      return { capability: p.capability, args };
+    },
+    examples: ['{"type":"tool_call","tool":"use_capability","parameters":{"capability":"weather","args":"{\\"place\\":\\"Pune\\"}"}}'],
+  },
 };
 
 export const TOOL_NAMES = Object.keys(TOOLS);

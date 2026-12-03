@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Forge — NOVA</title>
+<link rel="stylesheet" href="css/forge.css">
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>🛠 Game Forge</h1>
+    <p class="sub">Describe a game. NOVA plans it, a provider builds it, Forge tests it, and you get a playable project — plus revisions, versions and a ZIP.</p>
+  </div>
+  <nav class="top-links">
+    <a href="/games">Game Studio →</a>
+    <a href="/">← NOVA home</a>
+  </nav>
+</header>
+
+<div id="notice" class="notice hidden"></div>
+
+<main class="layout">
+  <!-- ── left column ─────────────────────────────────────────────── -->
+  <section class="col">
+    <div class="card">
+      <h2>1 · Idea</h2>
+      <textarea id="idea" rows="4" maxlength="1500"
+        placeholder="e.g. a first-person puzzle where resetting time leaves a ghost that repeats my last attempt"></textarea>
+      <div class="row">
+        <select id="provider" title="Generation provider">
+          <option value="auto">Auto (Arena → local)</option>
+          <option value="arena">Arena AI</option>
+          <option value="ollama">Local Ollama</option>
+          <option value="demo">ECHO reference (no key)</option>
+        </select>
+        <button id="plan" class="btn ghost">Blueprint</button>
+        <button id="build" class="btn">Build game</button>
+      </div>
+      <p class="hint" id="provider-hint">Checking providers…</p>
+    </div>
+
+    <div class="card" id="blueprint-card">
+      <h2>2 · Game blueprint</h2>
+      <div id="blueprint" class="md muted">Paste an idea and press Blueprint to see the spec Forge would build from.</div>
+    </div>
+
+    <div class="card" id="change-card">
+      <h2>3 · Change request</h2>
+      <div class="row">
+        <input id="change" type="text" maxlength="400" placeholder="make the player faster / add another puzzle room / remove the enemies">
+        <button id="send-change" class="btn">Apply</button>
+      </div>
+      <p class="hint">Each change gets a checkpoint first, so the previous version is always one click away.</p>
+    </div>
+
+    <div class="card" id="versions-card">
+      <h2>4 · Versions &amp; export</h2>
+      <ul id="versions" class="versions"><li class="muted">No project yet.</li></ul>
+      <div class="row">
+        <button id="checkpoint" class="btn ghost">Checkpoint now</button>
+        <button id="undo" class="btn ghost">Undo last change</button>
+        <button id="export" class="btn">Export ZIP</button>
+      </div>
+      <p class="hint" id="export-hint">Exports are source-only: no meta, no keys, no logs.</p>
+    </div>
+
+    <details class="card" id="providers-card">
+      <summary><h2>Providers &amp; key</h2></summary>
+      <div id="providers" class="providers"></div>
+      <div class="row">
+        <input id="arena-key" type="password" autocomplete="off" placeholder="Arena API key (stored in the OS vault)">
+        <button id="save-key" class="btn small">Save key</button>
+        <button id="test-arena" class="btn small ghost">Test</button>
+        <button id="clear-key" class="btn small ghost">Forget</button>
+      </div>
+      <p class="hint">The key never reaches the browser after saving, never appears in logs, and is never written into generated games. Get one at platform.arena.ai → Keys.</p>
+    </details>
+  </section>
+
+  <!-- ── right column ────────────────────────────────────────────── -->
+  <section class="col wide">
+    <div class="card">
+      <div class="card-head">
+        <h2>Build progress <span id="status-chip" class="chip">planned</span></h2>
+        <div class="row tight">
+          <select id="project-select" class="tight" title="Your projects"></select>
+          <span class="muted" id="project-title"></span>
+        </div>
+      </div>
+      <ol id="progress" class="progress"><li class="muted">Nothing built yet.</li></ol>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Live preview</h2>
+        <div class="row tight">
+          <a id="play-link" class="btn small ghost disabled" href="#" target="_blank" rel="noopener">Play full-page ↗</a>
+          <button id="reload-preview" class="btn small ghost">Reload</button>
+        </div>
+      </div>
+      <iframe id="preview" title="Game preview" sandbox="allow-scripts allow-pointer-lock"></iframe>
+      <p class="hint" id="preview-hint">The preview is sandboxed and has no network access.</p>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Project files</h2>
+        <select id="file-select" class="tight"></select>
+      </div>
+      <pre id="file-view" class="fileview muted">No files yet.</pre>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="js/forge.js"></script>
+</body>
+</html>

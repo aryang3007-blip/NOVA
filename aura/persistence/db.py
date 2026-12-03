@@ -20,6 +20,9 @@ from pathlib import Path
 _local = threading.local()
 _lock = threading.RLock()
 
+# Largest database file accepted by import_bytes (uploads).
+_IMPORT_MAX_BYTES = 48 * 1024 * 1024
+
 
 def get_default_db_dir() -> Path:
     """Return the platform-appropriate AURA data directory."""
@@ -142,6 +145,46 @@ class DatabaseManager:
             finally:
                 dest_conn.close()
             return destination
+
+    def import_bytes(self, raw: bytes, filename: str = "upload.db") -> dict:
+        """Import a database from uploaded file bytes (machine migration).
+
+        Validates the bytes are a real SQLite file that looks like an AURA
+        db (has the `settings` table), snapshots the CURRENT db first, then
+        restores. Returns {"preRestoreBackup", "tables", "bytes"}.
+        Raises ValueError on bad input, FileNotFoundError never.
+        """
+        data = bytes(raw or b"")
+        if not data:
+            raise ValueError("Empty upload.")
+        if len(data) > _IMPORT_MAX_BYTES:
+            raise ValueError(
+                f"File too large ({len(data) / 1e6:.1f} MB; max "
+                f"{_IMPORT_MAX_BYTES // (1024 * 1024)} MB).")
+        if data[:16] != b"SQLite format 3\x00":
+            raise ValueError(f"'{filename}' is not a SQLite database file.")
+        tmp = self.db_path.parent / f".import-{int(time.time() * 1000)}-{os.getpid()}.db"
+        try:
+            tmp.write_bytes(data)
+            probe = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+            try:
+                tables = [r[0] for r in probe.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")]
+            finally:
+                probe.close()
+            if "settings" not in tables:
+                raise ValueError("SQLite file, but not an AURA database "
+                                 "(no 'settings' table).")
+            n_tables = len([t for t in tables if not t.startswith("sqlite_")])
+            pre = self.backup()
+            self.restore(tmp)
+            return {"preRestoreBackup": str(pre), "tables": n_tables,
+                    "bytes": len(data)}
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
     def restore(self, backup_path: Path) -> bool:
         """Restore database from a backup file."""

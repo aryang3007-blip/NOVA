@@ -142,7 +142,7 @@ ok('nothing shared → refuses', !off.toScreenPoint(1, 1).ok);
   const a = mkAgent({ surface: 'window' });
   const r = await a.locate('Save');
   ok('locate() refuses with no vision model', !r.ok, r.message?.slice(0, 60));
-  ok('and names the fix', /moondream|image-capable/i.test(r.message || ''));
+  ok('and names the fix', /ollama pull|image-capable/i.test(r.message || ''));
   ollama.installed = saved;
 }
 {
@@ -158,7 +158,7 @@ ok('nothing shared → refuses', !off.toScreenPoint(1, 1).ok);
 /* ══════════════════ GRID MATHS ══════════════════ */
 sec('GRID REFERENCE MATHS');
 
-ok('grid is 12x8', GRID_COLS === 12 && GRID_ROWS === 8);
+ok('grid is 16x10', GRID_COLS === 16 && GRID_ROWS === 10);
 // A1 centre, C4 centre — computed the same way locate() does.
 function cellCentre(col, row, cw, chh) {
   return { x: (col + 0.5) * (cw / GRID_COLS), y: (row + 0.5) * (chh / GRID_ROWS) };
@@ -166,16 +166,20 @@ function cellCentre(col, row, cw, chh) {
 const a1 = cellCentre(0, 0, 1280, 720);
 ok('A1 centre is in the top-left cell', a1.x < 1280 / GRID_COLS && a1.y < 720 / GRID_ROWS,
    `${a1.x.toFixed(0)},${a1.y.toFixed(0)}`);
-const l8 = cellCentre(11, 7, 1280, 720);
-ok('L8 centre is in the bottom-right cell',
-   l8.x > 1280 * 11 / GRID_COLS && l8.y > 720 * 7 / GRID_ROWS,
-   `${l8.x.toFixed(0)},${l8.y.toFixed(0)}`);
+const p10 = cellCentre(15, 9, 1280, 720);
+ok('P10 centre is in the bottom-right cell',
+   p10.x > 1280 * 15 / GRID_COLS && p10.y > 720 * 9 / GRID_ROWS,
+   `${p10.x.toFixed(0)},${p10.y.toFixed(0)}`);
 
 const refs = parseGridRefs('Save [C4]\nCancel [D4]\nnot a ref\nFile menu [A1]');
 ok('parses 3 grid refs', refs.length === 3, JSON.stringify(refs.map(r => r.text)));
 ok('C4 → col 2 row 3', refs[0].col === 2 && refs[0].row === 3, JSON.stringify(refs[0]));
 ok('A1 → col 0 row 0', refs[2].col === 0 && refs[2].row === 0);
 ok('ignores lines with no reference', !refs.some(r => r.text === 'not a ref'));
+const refs10 = parseGridRefs('Submit [P10]\nNope [Q11]');
+ok('two-digit rows parse', refs10.length === 1 && refs10[0].col === 15 && refs10[0].row === 9,
+   JSON.stringify(refs10));
+ok('cells outside the grid are not refs', !refs10.some(r => r.text === 'Nope'));
 
 /* ══════════════════ PLAN JSON EXTRACTION ══════════════════ */
 sec('PLAN PARSING — models are messy');

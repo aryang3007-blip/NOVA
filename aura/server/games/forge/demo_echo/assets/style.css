@@ -1,0 +1,35 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body {
+  height: 100%; background: #06080b; color: #d8e6f2;
+  font-family: ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  overflow: hidden;
+}
+#view { display: block; width: 100vw; height: 100vh; image-rendering: pixelated; cursor: crosshair; }
+#hud {
+  position: fixed; inset: 18px auto auto 20px; pointer-events: none;
+  text-shadow: 0 0 12px rgba(120, 200, 255, .35);
+  font-size: 13px; letter-spacing: .08em;
+}
+#hud .line { margin-bottom: 4px; }
+#hud-title { font-size: 20px; letter-spacing: .38em; color: #bfe6ff; }
+.dim { color: #7e93a8; }
+.overlay {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 14px; text-align: center;
+  background: radial-gradient(circle at 50% 40%, rgba(18, 30, 44, .92), rgba(4, 6, 9, .98));
+  padding: 32px; z-index: 5;
+}
+.overlay h1 { font-size: 34px; letter-spacing: .42em; color: #cfe9ff; font-weight: 500; }
+.overlay p { color: #92a8bd; line-height: 1.7; font-size: 13px; max-width: 620px; }
+.overlay button {
+  margin-top: 8px; padding: 10px 22px; border: 1px solid #2f4b63; border-radius: 4px;
+  background: #0d1620; color: #cfe9ff; font: inherit; letter-spacing: .16em;
+  cursor: pointer; transition: background .15s, border-color .15s;
+}
+.overlay button:hover { background: #14212d; border-color: #4d7ea1; }
+#banner {
+  position: fixed; left: 50%; top: 12%; transform: translateX(-50%);
+  font-size: 15px; letter-spacing: .22em; color: #a9e4ff;
+  text-shadow: 0 0 16px rgba(90, 190, 255, .55); pointer-events: none;
+}
+.hidden { display: none !important; }

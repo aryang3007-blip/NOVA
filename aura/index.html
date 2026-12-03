@@ -8,6 +8,19 @@
 <title>NOVA · Desktop AI Assistant</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='38' fill='none' stroke='%2322d3ee' stroke-width='7'/><circle cx='50' cy='50' r='15' fill='%2322d3ee'/></svg>">
 <link rel="stylesheet" href="./css/aura.css">
+<script>
+/* Boot-once pre-paint: return visits (same tab session) and Developer Fast
+   Boot never flash the boot screen. ES5 + try/catch so this can never break
+   the page. Keys mirror js/boot-flag.js. Removed by main.js on fast-boot
+   start, or by the failure surface below if modules fail to load. */
+try {
+  var __booted = false, __devSkip = false;
+  try { __booted = sessionStorage.getItem('aura.booted.v1') === '1'; } catch (e0) {}
+  try { __devSkip = (JSON.parse(localStorage.getItem('aura.config.v1') || 'null') || {}).devSkipBoot === true; } catch (e1) {}
+  if (__booted || __devSkip) document.documentElement.classList.add('aura-fastboot');
+} catch (e) {}
+</script>
+<style>.aura-fastboot #boot{display:none}</style>
 </head>
 <body>
 
@@ -83,6 +96,11 @@
     </div>
 
     <div class="tb-right">
+      <!-- Master Controls demo-state chip: shows how many features are OFF
+           right now, and why anything looks hidden. Links to /controls. -->
+      <a id="controls-chip" class="stat controls-chip" href="/controls"
+         title="Master Controls — features currently OFF" aria-label="Demo state">–
+      </a>
       <!-- Gesture reference lives here, not in the left dock: it is a
            reference sheet, not a workspace panel. Same data-panel hook, so
            behaviour is unchanged. -->
@@ -96,30 +114,49 @@
 
   <!-- ─────── LEFT DOCK ─────── -->
   <nav class="dock" role="navigation" aria-label="Module dock">
-    <button class="dock-btn" data-panel="chat" title="Conversation" aria-label="Conversation panel">
+    <button class="dock-btn" data-panel="chat" data-flag="panel.chat" title="Conversation" aria-label="Conversation panel">
       <span class="dock-ico">💬</span><span class="dock-lbl">CHAT</span>
     </button>
-    <button class="dock-btn" data-panel="vision" title="Vision &amp; gestures" aria-label="Vision panel">
+    <button class="dock-btn" data-panel="vision" data-flag="panel.vision" title="Vision &amp; gestures" aria-label="Vision panel">
       <span class="dock-ico">👁</span><span class="dock-lbl">VISION</span>
     </button>
-    <a class="dock-btn" href="/screen" id="dock-live"
+    <a class="dock-btn" href="/screen" id="dock-live" data-flag="page.live"
        title="AURA Live — full screen control page" aria-label="AURA Live">
       <span class="dock-ico">🖵</span><span class="dock-lbl">LIVE</span>
     </a>
-    <button class="dock-btn" data-panel="devconsole" title="Developer console — how AURA thinks" aria-label="Developer console">
+    <a class="dock-btn" href="/osint" id="dock-osint" data-flag="page.osint"
+       title="OSINT — real-world investigations" aria-label="OSINT workspace">
+      <span class="dock-ico">🛰</span><span class="dock-lbl">OSINT</span>
+    </a>
+    <a class="dock-btn" href="/games" id="dock-games" data-flag="page.games"
+      title="Game Studio" aria-label="Game Studio">
+      <span class="dock-ico">🎮</span><span class="dock-lbl">GAMES</span>
+    </a>
+    <a class="dock-btn" href="/forge" id="dock-forge" data-flag="page.games"
+      title="Game Forge — build a real game from a description" aria-label="Game Forge">
+      <span class="dock-ico">🛠</span><span class="dock-lbl">FORGE</span>
+    </a>
+    <a class="dock-btn" href="/models" id="dock-models" data-flag="page.models3d"
+      title="3D Models" aria-label="3D Models">
+      <span class="dock-ico">🧊</span><span class="dock-lbl">3D</span>
+    </a>
+    <button class="dock-btn" data-panel="devconsole" data-flag="panel.dev" title="Developer console — how AURA thinks" aria-label="Developer console">
       <span class="dock-ico">⌬</span><span class="dock-lbl">DEV</span>
     </button>
-    <button class="dock-btn" data-panel="ops" title="System center — telemetry, memory, diagnostics" aria-label="System center">
+    <button class="dock-btn" data-panel="ops" data-flag="panel.system" title="System center — telemetry, memory, diagnostics" aria-label="System center">
       <span class="dock-ico">◈</span><span class="dock-lbl">SYSTEM</span>
     </button>
-    <button class="dock-btn" data-panel="wardrobe" title="Avatar wardrobe" aria-label="Wardrobe panel">
+    <button class="dock-btn" data-panel="wardrobe" data-flag="panel.style" title="Avatar wardrobe" aria-label="Wardrobe panel">
       <span class="dock-ico">👕</span><span class="dock-lbl">STYLE</span>
     </button>
     <div class="dock-sep"></div>
-    <button id="dock-mic" class="dock-btn accent" title="Toggle microphone (Space)" aria-label="Toggle microphone">
+    <button id="dock-mic" class="dock-btn accent" data-flag="panel.mic" title="Toggle microphone (Space)" aria-label="Toggle microphone">
       <span class="dock-ico">🎙</span><span class="dock-lbl">MIC</span>
     </button>
-    <button id="dock-speak" class="dock-btn" title="Toggle voice output (M)" aria-label="Toggle voice output">
+    <button id="dock-wake" class="dock-btn" data-flag="panel.wake" title="Continuous Wake Word Detection ('Hey Aura', 'Nova', 'Jarvis')" aria-label="Toggle wake word detection">
+      <span class="dock-ico">👂</span><span class="dock-lbl">WAKE</span>
+    </button>
+    <button id="dock-speak" class="dock-btn" data-flag="panel.voice" title="Toggle voice output (M)" aria-label="Toggle voice output">
       <span class="dock-ico">🔊</span><span class="dock-lbl">VOICE</span>
     </button>
   </nav>
@@ -169,6 +206,9 @@
       <header class="panel-h">
         <h2>CONVERSATION</h2>
         <div class="panel-tools">
+          <select id="sel-chat" class="chat-sel" title="Switch chat"></select>
+          <button id="btn-newchat" class="mini-btn" title="New chat">＋</button>
+          <button id="btn-delchat" class="mini-btn" title="Delete this chat">🗑</button>
           <button id="btn-export" class="mini-btn" title="Export transcript">⤓</button>
           <button id="btn-clear" class="mini-btn" title="Clear memory">⌫</button>
         </div>
@@ -512,21 +552,24 @@
   <div class="modal-box">
     <header class="modal-h">
       <h2 id="settings-title">SETTINGS</h2>
+      <a class="icon-btn" href="/controls" title="Master Controls — turn features on/off"
+         aria-label="Open Master Controls">🎛</a>
       <button id="btn-settings-close" class="icon-btn" aria-label="Close settings">✕</button>
     </header>
 
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="ai" role="tab">AI CORE</button>
-      <button class="tab" data-tab="voice" role="tab">VOICE</button>
-      <button class="tab" data-tab="vision" role="tab">VISION</button>
-      <button class="tab" data-tab="ui" role="tab">INTERFACE</button>
-      <button class="tab" data-tab="connect" role="tab">CONNECT</button>
-      <button class="tab" data-tab="devices" role="tab">DEVICES</button>
-      <button class="tab" data-tab="appearance" role="tab">APPEARANCE</button>
-      <button class="tab" data-tab="memory" role="tab">MEMORY</button>
-      <button class="tab" data-tab="avatar" role="tab">AVATAR</button>
-      <button class="tab" data-tab="desktop" role="tab">DESKTOP</button>
-      <button class="tab" data-tab="about" role="tab">ABOUT</button>
+      <button class="tab active" data-tab="ai" data-flag="ui.ai" role="tab">AI CORE</button>
+      <button class="tab" data-tab="voice" data-flag="ui.voice" role="tab">VOICE</button>
+      <button class="tab" data-tab="vision" data-flag="ui.vision" role="tab">VISION</button>
+      <button class="tab" data-tab="ui" data-flag="ui.interface" role="tab">INTERFACE</button>
+      <button class="tab" data-tab="connect" data-flag="ui.connect" role="tab">CONNECT</button>
+      <button class="tab" data-tab="devices" data-flag="ui.devices" role="tab">DEVICES</button>
+      <button class="tab" data-tab="appearance" data-flag="ui.appearance" role="tab">APPEARANCE</button>
+      <button class="tab" data-tab="memory" data-flag="ui.memory" role="tab">MEMORY</button>
+      <button class="tab" data-tab="avatar" data-flag="ui.avatar" role="tab">AVATAR</button>
+      <button class="tab" data-tab="desktop" data-flag="ui.desktop" role="tab">DESKTOP</button>
+      <button class="tab" data-tab="keys" data-flag="ui.keys" role="tab">KEYS &amp; SPEND</button>
+      <button class="tab" data-tab="about" data-flag="ui.about" role="tab">ABOUT</button>
     </nav>
 
     <div class="modal-body">
@@ -558,6 +601,11 @@
         <label class="field" id="field-ollama" hidden>
           <span>Ollama URL</span>
           <input id="set-ollama-url" type="text" placeholder="http://localhost:11434">
+        </label>
+
+        <label class="field" id="field-ollama-timeout" hidden>
+          <span>Ollama timeout (seconds)</span>
+          <input id="set-ollama-timeout" type="number" min="30" max="3600" step="30">
         </label>
 
         <label class="field">
@@ -609,8 +657,16 @@
           </select></label>
         <label class="switch block"><input type="checkbox" id="set-autosend"><span></span>Auto-send when I stop talking</label>
         <label class="field"><span>Commander Greeting</span><input id="set-commander-greeting" type="text" value="Yes, Commander?"></label>
-        <label class="switch block"><input type="checkbox" id="set-wake"><span></span>Continuous Wake Word Detection</label>
+        <label class="switch block"><input type="checkbox" id="set-wake"><span></span>Continuous Wake Word Detection <span id="wake-status-badge" class="badge" style="margin-left: 8px; font-size: 11px; padding: 2px 8px;">OFF</span></label>
         
+        <label class="field"><span>Wake engine</span>
+          <select id="set-wake-engine">
+            <option value="browser">Browser (built-in scanning)</option>
+            <option value="python">Python voice service (owns the mic)</option>
+            <option value="porcupine">Porcupine (needs access key below)</option>
+            <option value="off">Off</option>
+          </select></label>
+        <label class="field"><span>Picovoice access key</span><input id="set-picovoice-key" type="password" placeholder="Free key from console.picovoice.ai" autocomplete="off"></label>
         <div class="wakeword-manager">
           <label class="field"><span>Wake Word Presets</span>
             <select id="set-wake-presets">
@@ -631,7 +687,7 @@
           <input id="set-wakeword" type="hidden">
         </div>
         <p class="note dim">
-          <strong>Wake Word Triggers:</strong> Browser voice detection will listen continuously for any phrase tagged above. Custom wake words are saved to your configuration.
+          <strong>Wake Word Triggers:</strong> The selected wake engine listens continuously for any phrase tagged above (Porcupine uses its own built-in keywords instead). Custom wake words are saved to your configuration.
         </p>
       </div>
 
@@ -677,6 +733,15 @@
         <label class="field"><span>Ambient volume <b id="lbl-amb">0.22</b></span><input id="set-ambvol" type="range" min="0" max="1" step="0.01"></label>
         <label class="switch block"><input type="checkbox" id="set-music"><span></span>Generative background music</label>
         <label class="field"><span>Music volume <b id="lbl-mus">0.14</b></span><input id="set-musvol" type="range" min="0" max="1" step="0.01"></label>
+        <hr>
+        <hr>
+        <p class="note"><strong>Proactive assistant</strong> — NOVA notices things (long tasks finishing, failures, reconnects, low battery) and tells you. It never acts on its own.</p>
+        <label class="switch block"><input type="checkbox" id="set-proactive"><span></span>Proactive nudges</label>
+        <label class="switch block"><input type="checkbox" id="set-proactive-voice"><span></span>Speak important nudges aloud</label>
+        <label class="switch block"><input type="checkbox" id="set-pro-longtask"><span></span>Nudge: long tasks finishing</label>
+        <label class="switch block"><input type="checkbox" id="set-pro-taskfailed"><span></span>Nudge: failed tasks</label>
+        <label class="switch block"><input type="checkbox" id="set-pro-backonline"><span></span>Nudge: back online</label>
+        <label class="switch block"><input type="checkbox" id="set-pro-lowbattery"><span></span>Nudge: low battery</label>
         <hr>
         <label class="switch block"><input type="checkbox" id="set-devskipboot"><span></span>Developer Fast Boot (Instant load / skip boot screen)</label>
         <div class="btn-row">
@@ -760,6 +825,7 @@
         <div class="dt-section">
           <div class="dt-head"><h4>Desktop Integration Status</h4><span id="dt-backend" class="setup-badge"></span></div>
           <div id="dt-caps" class="dt-caps"></div>
+          <label class="switch block"><input type="checkbox" id="set-verify-actions"><span></span>Verify launches on screen before confirming (window title or screen re-read)</label>
         </div>
 
         <div class="dt-section">
@@ -1050,11 +1116,57 @@
       <div class="tabpane" data-tab="about">
         <div id="about-body" class="about-body"></div>
       </div>
+
+      <!-- KEYS & SPEND -->
+      <div class="tabpane" data-tab="keys">
+        <div id="keys-spend" class="keys-spend"></div>
+      </div>
     </div>
   </div>
 </div>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
+
+<script>
+/* Boot-failure surface: if ANY module fails to parse or import (a half-saved
+   file in a local copy, a stale browser cache, a corrupt download), the boot
+   screen shows the EXACT cause instead of spinning forever. Plain script,
+   so it runs even when the module graph is dead. */
+(function () {
+  function show(msg, detail) {
+    // The pre-paint fast-boot class may be hiding the overlay — errors outrank it.
+    document.documentElement.classList.remove('aura-fastboot');
+    var log = document.getElementById('boot-log');
+    var bar = document.getElementById('boot-fill');
+    if (!log) return;
+    if (bar) { bar.style.background = '#ff5470'; bar.style.width = '100%'; }
+    var li = document.createElement('li');
+    li.className = 'boot-err';
+    li.style.cssText = 'color:#ff5470;opacity:1;padding:3px 0;font-family:var(--mono);font-size:.7rem';
+    li.textContent = '\u26a0 ' + msg;
+    log.appendChild(li);
+    if (detail) {
+      var d = document.createElement('li');
+      d.className = 'boot-err-detail';
+      d.style.cssText = 'color:#ffb4c2;opacity:1;padding:1px 0 6px;font-family:var(--mono);font-size:.64rem;word-break:break-all;white-space:pre-wrap';
+      d.textContent = detail;
+      log.appendChild(d);
+    }
+  }
+  window.addEventListener('error', function (e) {
+    var where = (e.filename || '') +
+      (e.lineno ? (':' + e.lineno + ':' + (e.colno || 0)) : '');
+    show('A module failed to load \u2014 the app cannot start.',
+      (e.message || String(e.error || 'unknown')) +
+      (where ? '\n' + where : '') +
+      '\nTip: hard-refresh (Ctrl+Shift+R). If it persists, re-copy the aura/ folder or `git pull`.');
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    show('A background task failed.', String((r && r.message) || r || 'unknown'));
+  });
+})();
+</script>
 
 <script type="module" src="./js/main.js"></script>
 <noscript>

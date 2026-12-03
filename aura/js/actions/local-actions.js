@@ -124,6 +124,53 @@ export class LocalActions {
   webResearch(query, opts = {}) { return this.run('web_research', { query, ...opts }); }
   readPage(url) { return this.run('read_page', { url }); }
 
+  /* ── capabilities (unified tool registry: NL → cap → markdown) ────────── */
+  capList() { return this.run('cap_list', {}); }
+  capRun(cap, params = {}) { return this.run('cap_run', { cap, params }); }
+  /* ── OSINT commands (queries use /api/db/osint/* directly) ── */
+  osintCapabilities() { return this.run('osint_capabilities', {}); }
+  osintRunCreate(params) { return this.run('osint_run_create', params || {}); }
+  osintRunCancel(runId) { return this.run('osint_run_cancel', { runId }); }
+  osintRunDelete(runId) { return this.run('osint_run_delete', { runId }); }
+  osintExport(runId, format) { return this.run('osint_export', { runId, format }); }
+  osintQuarantineRelease(runId, sha256, confirm = false) {
+    return this.run('osint_quarantine_release', { runId, sha256, confirm });
+  }
+  gameCapabilities() { return this.run('game_capabilities', {}); }
+  gameCreate(template, params) { return this.run('game_create', { template, params: params || {} }); }
+  gameList() { return this.run('game_list', {}); }
+  gameDelete(id) { return this.run('game_delete', { id }); }
+  gamePin(id, pinned) { return this.run('game_pin', { id, pinned: !!pinned }); }
+  gameGenerate(prompt) { return this.run('game_generate', { prompt }); }
+
+  // ── NOVA Game Forge (parallel to Game Studio) ───────────────────────
+  forgeCapabilities() { return this.run('forge_capabilities', {}); }
+  forgeSpec(idea) { return this.run('forge_spec', { idea }); }
+  forgeCreate(idea, opts) { return this.run('forge_create', Object.assign({ idea }, opts || {})); }
+  forgeDemo() { return this.run('forge_demo', {}); }
+  forgeJob(jobId) { return this.run('forge_job', { jobId }); }
+  forgeCancel(jobId) { return this.run('forge_cancel', { jobId }); }
+  forgeList() { return this.run('forge_list', {}); }
+  forgeGet(id, version) { return this.run('forge_get', { id, version }); }
+  forgeFile(id, path, version) { return this.run('forge_file', { id, path, version }); }
+  forgeModify(id, request) { return this.run('forge_modify', { id, request }); }
+  forgeUndo(id, version) { return this.run('forge_undo', { id, version }); }
+  forgeCheckpoint(id, label) { return this.run('forge_checkpoint', { id, label }); }
+  forgeExport(id, version) { return this.run('forge_export', { id, version }); }
+  forgeDelete(id) { return this.run('forge_delete', { id }); }
+  forgeSetKey(key) { return this.run('forge_set_key', { key }); }
+  forgeClearKey() { return this.run('forge_clear_key', {}); }
+  forgeTestProvider(provider) { return this.run('forge_test_provider', { provider }); }
+  appGames() { return this.run('app_games', {}); }
+  model3dCapabilities() { return this.run('model3d_capabilities', {}); }
+  model3dSearch(query) { return this.run('model3d_search', { query }); }
+  model3dCreate(query, prefer) { return this.run('model3d_create', { query, prefer: prefer || null }); }
+  model3dFetch(provider, id) { return this.run('model3d_fetch', { provider, id }); }
+  model3dList() { return this.run('model3d_list', {}); }
+  model3dGet(id) { return this.run('model3d_get', { id }); }
+  model3dDelete(id) { return this.run('model3d_delete', { id }); }
+  model3dSetKey(provider, key) { return this.run('model3d_set_key', { provider, key }); }
+
   /* ── input automation (mouse + keyboard) ──────────────────────────────── */
   automationCapabilities() { return this.run('automation_capabilities', {}); }
   automationArm() { return this.run('automation_arm', {}); }
@@ -131,6 +178,18 @@ export class LocalActions {
   automationCursor() { return this.run('automation_cursor', {}); }
   automationDryRun(plan) { return this.run('automation_dry_run', { plan }); }
   automationRun(plan, confirmed = false) { return this.run('automation_run', { plan, confirmed }); }
+
+  /* ── AURA browser: the owned, drivable window ───────────────────────── */
+  browserCapabilities() { return this.run('browser_capabilities', {}); }
+  browserOpen(url, placement) {
+    return this.run('browser_open', placement ? { url, placement } : { url });
+  }
+  browserNavigate(url) { return this.run('browser_navigate', { url }); }
+  browserShot() { return this.run('browser_shot', {}); }
+  browserClick(x, y) { return this.run('browser_click', { x, y }); }
+  browserType(text) { return this.run('browser_type', { text }); }
+  browserPress(key) { return this.run('browser_press', { key }); }
+  browserClose() { return this.run('browser_close', {}); }
 
   /* ── desktop overlay: AURA's real reticle, drawn on the actual screen ─── */
   overlayStatus() { return this.run('overlay_status', {}); }
@@ -140,7 +199,10 @@ export class LocalActions {
 
   /* ── document generation (pptx / xlsx / docx) ─────────────────────────── */
   docCapabilities() { return this.run('doc_capabilities', {}); }
-  docBuild(kind, spec, folder) { return this.run('doc_build', { kind, spec, folder }); }
+  /** options: {theme, transition, speed, animation, images} — feature knobs. */
+  docBuild(kind, spec, folder, options = null) {
+    return this.run('doc_build', { kind, spec, folder, options });
+  }
 
   /* ── file organiser (preview → confirm → undo) ────────────────────────── */
   organizeCapabilities() { return this.run('organize_capabilities', {}); }
@@ -153,9 +215,12 @@ export class LocalActions {
   /* ── paired devices ───────────────────────────────────────────────────── */
   deviceList() { return this.run('device_list', {}); }
   deviceSend(device, action, params) { return this.run('device_send', { device, action, params }); }
+  deviceCommand(sub, arg = '') { return this.run('device_command', { sub, arg }); }
   devicePairStart() { return this.run('device_pair_start', {}); }
   devicePairCancel() { return this.run('device_pair_cancel', {}); }
   deviceUnpair(deviceId) { return this.run('device_unpair', { deviceId }); }
+  /** policy({device, action, mode, enabled}) · show({device}) · clear({device}) */
+  devicePolicy(opts = {}) { return this.run('device_policy', opts); }
 
   /* ── window management ────────────────────────────────────────────────── */
   windowStatus() { return this.run('window_status', {}); }
@@ -280,3 +345,8 @@ export function parseActionIntent(text) {
 
 export const localActions = new LocalActions();
 export default localActions;
+
+// Standalone pages (/games, /models) and the AI engine reach the
+// shared client through this global. main.js imports this module on
+// index, so the global is set there too. Guarded for non-DOM hosts.
+if (typeof window !== 'undefined') window.localActions = localActions;

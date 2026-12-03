@@ -39,6 +39,49 @@
  */
 
 import * as router from './router.js';
+import { PPT_OUTLINE_MODEL } from '../core/model-pins.js';
+import { config } from '../core/config.js';
+
+/**
+ * Spend ledger helpers (Keys & Spend panel). The ledger lives in the local
+ * SQLite DB; these fire-and-forget and NEVER break generation.
+ */
+async function _pc() {
+  try { return (await import('../core/persistence-client.js')).persistenceClient; }
+  catch { return null; }
+}
+
+export async function usageSnapshot() {
+  const pc = await _pc();
+  try { return (await pc?.getUsageSummary?.()) || null; } catch { return null; }
+}
+
+export async function logUsage({ provider = '?', model = '', kind = 'chat',
+                                 status = 'ok', detail = '' } = {}) {
+  const pc = await _pc();
+  try { await pc?.logUsage?.({ provider, model, kind, status, detail }); } catch {}
+}
+
+/** Pure budget decision (unit-testable): {allowed, used, cap, message}. */
+export function computeUsageGuard(snapshot, kind = 'chat') {
+  const budget = snapshot?.budget || {};
+  if (!budget.enabled) return { allowed: true, used: 0, cap: 0, message: '' };
+  const isImage = kind === 'image';
+  const cap = Number(isImage ? budget.imagesPerDay : budget.requestsPerDay) || 0;
+  const used = Number(isImage ? snapshot?.today?.images : snapshot?.today?.total) || 0;
+  const allowed = cap <= 0 || used < cap;
+  return {
+    allowed, used, cap,
+    message: allowed ? ''
+      : `daily ${isImage ? 'image' : 'request'} budget reached (${used}/${cap}) — `
+        + 'nothing was sent. Raise it in Settings → Keys & Spend, or wait until tomorrow.',
+  };
+}
+
+/** Daily budget check — returns {allowed, used, cap, message}. */
+export async function usageGuard(kind = 'chat') {
+  return computeUsageGuard(await usageSnapshot(), kind);
+}
 
 /** Document kinds and how to ask a model for each. */
 export const DOC_KINDS = {
@@ -47,11 +90,13 @@ export const DOC_KINDS = {
     schema:
       '{"title":"…","subtitle":"…","theme":"professional-dark|professional-light|academic|minimal",'
       + '"audience":"…","slides":[{"kind":"title|section|bullets|two-column|process|timeline|stats|'
-      + 'comparison|quote|conclusion|references","title":"…","purpose":"…",'
+      + 'comparison|quote|conclusion|references|image","title":"…","purpose":"…",'
       + '"bullets":["…"],"columns":{"left":{"title":"…","bullets":["…"]},"right":{"title":"…","bullets":["…"]}},'
       + '"steps":["…"],"timeline":[{"label":"…","text":"…"}],"stats":[{"value":"…","label":"…"}],'
       + '"table":{"columns":["…"],"rows":[["…"]]},"quote":"…","attribution":"…",'
-      + '"visual":"what imagery/diagram would support this slide","notes":"speaker notes"}]}',
+      + '"image":"path|@gen:style|https://…","notes":"speaker notes",'
+      + '"visual":{"required":true,"type":"photo|reference|illustration|diagram|chart|icon|none",'
+      + '"search_query":"…","ai_prompt":"…","source_preference":"auto"}}]}',
     rules:
       'Tell a coherent STORY, not a list of headings. Default 8–12 content slides unless a count '
       + 'was requested — honor a requested count within ±1. Slide 1 is kind "title" (include a '
@@ -63,7 +108,14 @@ export const DOC_KINDS = {
       + 'no restating the title, no empty sections. Every slide gets speaker "notes" (2–4 '
       + 'sentences the presenter would SAY, adding context beyond the bullets). Vary the kinds: '
       + 'at least 3 different content layouts across the deck. No invented statistics, dates or '
-      + 'quotes — prefer true general statements over false precision.',
+      + 'quotes — prefer true general statements over false precision. '
+      + 'Visuals: for slides that truly need one, use kind "image" and add the "visual" object. '
+      + 'type "photo" or "reference" for real-world/scientific imagery (fill search_query, e.g. '
+      + '"NASA solar system planets"), type "illustration" ONLY for custom/fictional art (fill '
+      + 'ai_prompt with the exact art prompt), type "diagram" for process/flow visuals (put '
+      + 'steps in "steps"), type "chart" for data bars (use "stats"), type "none" when no visual '
+      + 'helps. You describe WHAT is needed — the engine decides HOW to obtain it; never force '
+      + 'image generation for real photos.',
   },
   xlsx: {
     label: 'Spreadsheet', ext: '.xlsx', icon: '📈',
@@ -85,37 +137,83 @@ export const DOC_KINDS = {
  * @type {Array<[RegExp, string]>}
  */
 const TRIGGERS = [
-  [/\b(ppt|pptx|power\s*point|powerpoint|slide\s*deck|presentation|deck|slides?)\b/i, 'pptx'],
-  [/\b(xlsx|excel|spread\s*sheet|spreadsheet|workbook|csv\s*sheet)\b/i, 'xlsx'],
-  [/\b(docx|word\s*doc|word\s*document|write\s*(?:me\s*)?an?\s*(?:report|essay|doc)|report|essay|letter)\b/i, 'docx'],
+  [/\b(pptx?|power\s*points?|powerpoints?|slide\s*decks?|presentations?|decks?|slides?)\b/i, 'pptx'],
+  [/\b(xlsx|excel|spread\s*sheets?|spreadsheets?|workbooks?|csv\s*sheets?|(?<!cheat\s)sheets?(?!\s+music))\b/i, 'xlsx'],
+  [/\b(docx|docs?|documents?|word\s*docs?(?:uments?)?|write\s*(?:me\s*)?an?\s*(?:report|essay|doc)|reports?|essays?|letters?)\b/i, 'docx'],
+];
+
+/**
+ * Question openers — advice ABOUT documents, never creation ("how do I make
+ * a ppt", "what do I put in a presentation"). Shared with the intent
+ * router's DOC stage; can/could/would stay allowed ("can you make a ppt…"
+ * is a creation request). Lives here so the /doc command and the router
+ * can never disagree on what a question looks like.
+ */
+export const DOC_QUESTION = /^\s*(what|which|who|when|where|why|how|is|are|was|were|do|does|did|should)\b/i;
+
+/** A kind word left dangling at the end of a topic ("best of 2024 ppt"). */
+const TRAILING_KIND = /\s*\b(?:pptx?|power\s*points?|slide\s*decks?|presentations?|decks?|slides?|xlsx|excel|spread\s*sheets?|workbooks?|csv\s*sheets?|sheets?|docx?|docs?|documents?|word\s*docs?(?:uments?)?|reports?|essays?|letters?)\s*[.!?]*$/i;
+
+/** Extra-instruction clauses, e.g. "…with: history + timeline" or "…must include a comparison". */
+const DETAIL_PATTERNS = [
+  /,\s*(?:with|including|covering|mentioning)\s+([^.!?\n]+)$/i,
+  /\b(?:with|including)\s*:\s*([^.!?\n]+)$/i,
+  /\bmust\s+(?:include|cover|have|contain|mention)\s+([^.!?\n]+)$/i,
+  /\binclud(?:e|es|ing)\s+([^.!?\n]+)$/i,
 ];
 
 /**
  * Does this message ask for a document? Pure, so it unit-tests trivially.
+ * Also extracts extra-instructions ("with: …", "must include …") so the
+ * model can honour them instead of the user restating them in chat.
  * @param {string} text
- * @returns {{kind:string, topic:string, slides?:number, audience?:string}|null}
+ * @returns {{kind:string, topic:string, slides?:number, audience?:string, details?:string}|null}
  */
 export function detectDocRequest(text) {
-  const t = String(text || '').trim();
-  if (!t) return null;
-  // Must look like an instruction, not a question ABOUT presentations.
-  if (!/\b(make|create|build|generate|write|prepare|draft|do|give|design)\b/i.test(t)) return null;
+  const t0 = String(text || '').trim();
+  if (!t0) return null;
+  // Questions ABOUT documents are advice requests, never creation.
+  if (DOC_QUESTION.test(t0)) return null;
+  // Must look like an instruction, not chat that merely mentions the words.
+  if (!/\b(make|create|build|generate|write|prepare|draft|do|give|design)\b/i.test(t0)) return null;
 
   for (const [re, kind] of TRIGGERS) {
-    const m = re.exec(t);
+    const m = re.exec(t0);
     if (!m) continue;
-    // Everything after "on/about/for" is the topic.
+
+    // Extra instructions come FIRST so they can be removed from the topic
+    // (else "create ppt on history with: timeline" would become the topic).
+    let details = '';
+    let t = t0;
+    for (const dp of DETAIL_PATTERNS) {
+      const dm = dp.exec(t);
+      if (dm && dm[1].trim()) {
+        details = dm[1].replace(/\s+/g, ' ').trim().slice(0, 400);
+        t = t.slice(0, dm.index).replace(/[,;:]\s*$/, '').replace(/\b(that|which|and|with)\s*$/i, '');
+        break;
+      }
+    }
+
+    // Everything after "on/about/for/of/to" is the topic (same separators as
+    // the terminal's /doc parser — the two must agree). A kind word left
+    // dangling at the end of a SHORT topic ("best of 2024 ppt") is trimmed;
+    // long topics keep their words ("how to write a report" is the topic).
     let topic = '';
-    const on = /\b(?:on|about|for|regarding|covering)\s+(.+)$/i.exec(t);
-    if (on) topic = on[1];
+    const on = /\b(?:on|about|for|regarding|covering|of|to)\s+(.+)$/i.exec(t);
+    if (on) {
+      topic = on[1].trim();
+      if (topic.split(/\s+/).length <= 4) topic = topic.replace(TRAILING_KIND, '').trim();
+    }
     else {
       topic = t.replace(re, ' ')
                .replace(/\b(make|create|build|generate|write|prepare|draft|do|give|design|me|a|an|the|please)\b/gi, ' ')
                .replace(/\s+/g, ' ').trim();
     }
-    // "for Class 10" at the END is the audience, not the topic.
+    // "for Class 10" / "for Class 10 students" at the END is the audience,
+    // not the topic. Anchored, and the label must OPEN the clause — this is
+    // why "for my thesis" is still a topic but "for class 7" is an audience.
     let audience = '';
-    const aud = /\bfor\s+([^,.]+(?:class\s*\d+|students?|beginners?|kids|investors?|executives?|college|school|teachers?|professionals?|experts?|audience)[^,.]*)$/i.exec(topic);
+    const aud = /\bfor\s+((?:class\s*\d+|students?|beginners?|kids|investors?|executives?|college|school|teachers?|professionals?|experts?|audience)[^,.]*)$/i.exec(topic);
     if (aud) {
       audience = aud[1].trim();
       topic = topic.slice(0, aud.index).trim().replace(/\b(for|to)\s*$/i, '');
@@ -123,12 +221,66 @@ export function detectDocRequest(text) {
     topic = topic.replace(/[.!?]+$/, '').trim();
 
     // "a 10-slide presentation" / "10 slides on X"
-    const num = /\b(\d{1,2})\s*[- ]\s*(?:slides?|pages?)\b/i.exec(t);
+    const num = /\b(\d{1,2})\s*[- ]\s*(?:slides?|pages?)\b/i.exec(t0);
     return { kind, topic: topic || 'Untitled',
              ...(num ? { slides: Math.min(30, Math.max(3, parseInt(num[1], 10))) } : {}),
-             ...(audience ? { audience } : {}) };
+             ...(audience ? { audience } : {}),
+             ...(details ? { details } : {}) };
   }
   return null;
+}
+
+/**
+ * Pull image sources out of a request. Pure — "create ppt on Mars with
+ * /home/user/mars.png: climate, moons" must end up with the picture embedded,
+ * not mentioned in a caption. Only real sources survive: http(s) URLs with an
+ * image extension, or local paths ending in an image extension.
+ * @param {string} text
+ * @returns {string[]} max 3
+ */
+export function extractImageSources(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  const out = [];
+  const seen = new Set();
+  const URL_RX = /https?:\/\/[^\s"'<>)]+\.(?:png|jpe?g|gif|webp|bmp)(?:\?[^\s"'<>)]*)?/gi;
+  const PATH_RX = /(?<![:/\w])(?:~\/|\/|\.{1,2}\/|\.\.\/|[A-Za-z]:\\|[A-Za-z]:\/)[^\s,;:"']+\.(?:png|jpe?g|gif|webp|bmp)(?![\w])/gi;
+  for (const rx of [URL_RX, PATH_RX]) {
+    let m;
+    while ((m = rx.exec(t)) && out.length < 3) {
+      const src = m[0].replace(/[.,;:]+$/, '').trim();
+      const key = src.toLowerCase();
+      if (src.length > 8 && !seen.has(key)) { seen.add(key); out.push(src); }
+    }
+  }
+  return out;
+}
+
+/**
+ * Attach resolved image sources to a validated deck: an existing `image`
+ * slide gets its picture, otherwise dedicated image slides are appended
+ * (max 3). Returns the new spec + how many sources were placed.
+ */
+export function attachImages(spec, sources) {
+  const list = (sources || []).slice(0, 3);
+  if (!list.length || !spec || !Array.isArray(spec.slides)) return { spec, placed: 0 };
+  const slides = spec.slides.map(s => ({ ...s }));
+  let placed = 0;
+  // 1) fill image slides the model already made
+  for (const s of slides) {
+    if (placed >= list.length) break;
+    if ((s.kind === 'image' || s.kind === 'media') && !s.image) {
+      s.image = list[placed]; placed++;
+    }
+  }
+  // 2) anything left becomes a dedicated visual slide after the hero/section
+  for (let i = placed; i < list.length; i++) {
+    const at = Math.min(1, slides.length);
+    slides.splice(at, 0, { kind: 'image', title: 'Visual', image: list[i],
+                            purpose: 'Image attached from request' });
+    placed++;
+  }
+  return { spec: { ...spec, slides }, placed };
 }
 
 /**
@@ -141,18 +293,39 @@ export function needsResearch(text) {
   return /\b(today|tonight|this (week|month|year)|latest|recent|current|currently|news|update[ds]?|202[4-9]|price|stock|market|score|weather|who won|announce[ds]?|release[d]?)\b/i.test(t);
 }
 
-const SYS = (kind, { slides = 0, audience = '' } = {}) => {
-  const k = DOC_KINDS[kind];
-  return (kind === 'pptx'
+/**
+ * The ONE prompt builder — the popup's "Prompt preview" shows EXACTLY this,
+ * and outline() sends EXACTLY this. Never build the system/user messages
+ * anywhere else (variablized: app, engine, tests all see the same prompt).
+ *
+ * @param {{kind:string, topic:string, slides?:number, audience?:string,
+ *          details?:string, digest?:string}} o
+ * @returns {{system:string, user:string, messages:Array}}
+ */
+export function buildPrompt({ kind, topic, slides = 0, audience = '', details = '', digest = '' } = {}) {
+  const k = DOC_KINDS[kind] || {};
+  const system = (kind === 'pptx'
     ? 'You are a world-class presentation designer (think Gamma/McKinsey decks). '
     : 'You are a document outliner. ')
     + 'Reply with ONE JSON object and nothing else — no prose, no markdown fence, no explanation.\n\n'
-    + `Shape: ${k.schema}\n\n`
-    + `Rules: ${k.rules}\n`
-    + (slides ? `The user asked for ${slides} slides. Deliver as close to that as the content allows.\n` : '')
+    + `Shape: ${k.schema || '{}'}\n\n`
+    + `Rules: ${k.rules || ''}\n`
+    + (slides
+        ? `The user asked for ${slides} ${kind === 'pptx' ? 'slides' : 'sections'}. ` +
+          `Deliver as close to that as the content allows.\n`
+        : '')
     + (audience ? `Audience: ${audience}. Pitch vocabulary, depth and examples to them.\n` : '')
     + 'Every string must be plain text.';
-};
+  const user = [
+    `Topic: ${topic}`,
+    audience ? `Audience: ${audience}` : '',
+    slides ? `Requested ${kind === 'pptx' ? 'slide' : 'section'} count: ${slides}` : '',
+    details ? `Extra instructions from the user — honour every one of them: ${details}` : '',
+    digest ? `\nResearch digest (ground the content in this; cite sources on the references slide):\n${digest}` : '',
+    '\nProduce the JSON now.',
+  ].filter(Boolean).join('\n');
+  return { system, user, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+}
 
 /**
  * Ask the CONFIGURED provider for an outline. Provider truth: router reads
@@ -165,6 +338,7 @@ const SYS = (kind, { slides = 0, audience = '' } = {}) => {
  * @param {object} [opts.engine]  same thing, explicit name
  * @param {number} [opts.slides]  requested slide count
  * @param {string} [opts.audience]
+ * @param {string} [opts.details] extra instructions ("with: history + timeline")
  * @param {Function} [opts.research] async (topic) => digest string | null
  * @param {Function} [opts.streamFn] test seam (router)
  * @param {number} [opts.timeoutMs]
@@ -172,7 +346,8 @@ const SYS = (kind, { slides = 0, audience = '' } = {}) => {
  *          raw?:string, deckReport?:object, researched?:boolean}>}
  */
 export async function outline({ kind, topic, ai = null, engine = null, slides = 0,
-                                audience = '', research = null, streamFn = null,
+                                audience = '', details = '', imageSources = [],
+                                research = null, streamFn = null,
                                 timeoutMs = 90000 }) {
   if (!DOC_KINDS[kind]) return { ok: false, source: 'none', message: `Unknown type '${kind}'.` };
   const eng = engine || ai;
@@ -191,44 +366,68 @@ export async function outline({ kind, topic, ai = null, engine = null, slides = 
   }
 
   const sel = router.resolveChat(eng);
-  // 'ollama' with nothing installed → the router still resolves it; the
-  // attempt will fail and fall back honestly below.
-  if (sel.provider === 'local') {
+  // Offline chat brain is honoured — UNLESS the preconfigured docgen pin has
+  // a key: document generation still asks the pinned model (user's decision).
+  const hasPinKey = !!(config.getKey?.('gemini') || config.data?.apiKeys?.gemini);
+  if (sel.provider === 'local' && !hasPinKey) {
     return { ok: true, spec: outlineFallback(kind, topic), source: 'offline-template' };
   }
+  // Only a local model is available. Remember that so a failure can say the
+  // TRUE cause and tell the user exactly how to enable a backend.
+  const noApiKey = !router.FALLBACK_ORDER.some(id => config.getKey?.(id) || config.data?.apiKeys?.[id]);
+  const behind = router.usableBackend(eng);
+  const guidance = noApiKey && behind.reason
+    ? ` ${behind.reason}`
+    : '';
 
-  const usrParts = [
-    `Topic: ${topic}`,
-    audience ? `Audience: ${audience}` : '',
-    slides ? `Requested slide count: ${slides}` : '',
-    digest ? `\nResearch digest (ground the content in this; cite sources on the references slide):\n${digest}` : '',
-    '\nProduce the JSON now.',
-  ].filter(Boolean);
-  const messages = [
-    { role: 'system', content: SYS(kind, { slides, audience }) },
-    { role: 'user', content: usrParts.join('\n') },
-  ];
+  // Spend guard BEFORE the wire: whether the keyed outline call is allowed
+  // today (daily request budget from Keys & Spend). Never wastes a call.
+  const guard = await usageGuard('outline');
+  if (!guard.allowed) {
+    logUsage({ provider: 'gemini', model: PPT_OUTLINE_MODEL,
+               kind: 'outline', status: 'blocked', detail: guard.message });
+    return { ok: false, source: 'budget', message: guard.message };
+  }
 
+  const prompt = buildPrompt({
+    kind, topic, slides, audience, details, digest,
+  });
+  const messages = prompt.messages;
+
+  // ONE preconfigured outline model (user's decision): docgen always asks
+  // gemini-3.8-flash first, no matter what chat model is set. It is the
+  // newest stable model; it writes json, text and image prompts. If that
+  // key is missing the ladder falls back honestly (via reports it).
+  // retries: 1 → one automatic re-ask on 429/503 (quota spikes are transient).
   const r = await router.completeJSON({
     messages, engine: eng, streamFn, temperature: 0.45,
-    maxTokens: kind === 'pptx' ? 4096 : 2048, timeoutMs, retries: 1,
+    maxTokens: kind === 'pptx' ? 8192 : 4096, timeoutMs, retries: 1,
+    provider: 'gemini', model: PPT_OUTLINE_MODEL,
   });
+  logUsage({ provider: r.provider || 'gemini', model: r.model || PPT_OUTLINE_MODEL,
+             kind: 'outline', status: (r.ok && r.json) ? 'ok' : 'error',
+             detail: (r.message || '').slice(0, 140) });
 
+  const attach = (s) => {
+    if (kind !== 'pptx') return s;
+    const a = attachImages(s, imageSources);
+    return a.placed ? a.spec : s;
+  };
   if (!r.ok || !r.json) {
     return {
-      ok: true, spec: outlineFallback(kind, topic), source: 'offline-template',
+      ok: true, spec: attach(outlineFallback(kind, topic)), source: 'offline-template',
       raw: (r.raw || '').slice(0, 400),
       message: (r.message || 'The model did not return a usable outline')
-        + ' — built a skeleton instead.',
+        + ' — built a skeleton instead.' + guidance,
     };
   }
 
   let spec = validateSpec(kind, r.json, topic);
   if (!spec) {
     return {
-      ok: true, spec: outlineFallback(kind, topic), source: 'offline-template',
+      ok: true, spec: attach(outlineFallback(kind, topic)), source: 'offline-template',
       raw: (r.raw || '').slice(0, 400),
-      message: 'The model outline was unusable, so AURA built a skeleton you can edit.',
+      message: 'The model outline was unusable, so AURA built a skeleton you can edit.' + guidance,
     };
   }
 
@@ -244,10 +443,16 @@ export async function outline({ kind, topic, ai = null, engine = null, slides = 
         deckReport.repaired = true;
       }
     }
+    // ── media: user-supplied images (paths/URLs from details) get embedded
+    const attached = attachImages(spec, imageSources);
+    if (attached.placed) spec = attached.spec;
   }
 
-  return { ok: true, spec, source: `${r.via === 'selected' ? '' : 'fallback:'}${r.provider}`,
-           model: r.model, deckReport, researched };
+  // 'doc-pin' is the preconfigured outline model, not a fallback: it is the
+  // intended first choice and gets NO fallback: prefix.
+  return { ok: true, spec, source: `${['selected', 'doc-pin'].includes(r.via) ? '' : 'fallback:'}${r.provider}`,
+           model: r.model, deckReport, researched,
+           imagesPlaced: kind === 'pptx' ? (imageSources || []).slice(0, 3).length : 0 };
 }
 
 /** Regex-free proxy for "does this slide carry real content". */
@@ -324,6 +529,7 @@ export async function repairDeck(spec, report, { topic, audience = '', eng = nul
   const r = await router.completeJSON({
     messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
     engine: eng, streamFn, temperature: 0.45, maxTokens: 2048, timeoutMs, retries: 0,
+    provider: 'gemini', model: PPT_OUTLINE_MODEL,  // same preconfigured pin
   });
   if (!r.ok || !r.json || !Array.isArray(r.json.slides)) return null;
   try {
@@ -374,6 +580,8 @@ export function validateSpec(kind, obj, topic = '') {
                    bullets: arr(s.columns.right?.bullets).map(b => str(b, 300)).filter(Boolean).slice(0, 8) },
         };
       }
+      if (s.image) out.image = str(s.image, 400);
+      if (s.imageCaption) out.imageCaption = str(s.imageCaption, 200);
       if (s.steps) out.steps = arr(s.steps).map(x => str(x, 300)).filter(Boolean).slice(0, 8);
       if (s.timeline) out.timeline = arr(s.timeline)
         .map(t => ({ label: str(t?.label, 60), text: str(t?.text ?? t, 300) }))
@@ -519,5 +727,6 @@ export function describeSpec(kind, spec) {
   return `${s.length} sections — ${s.map(x => x.heading).filter(Boolean).slice(0, 4).join(', ')}`;
 }
 
-export default { detectDocRequest, outline, validateSpec, validateDeck, repairDeck,
+export default { detectDocRequest, extractImageSources, attachImages,
+                 outline, validateSpec, validateDeck, repairDeck,
                  outlineFallback, describeSpec, needsResearch, DOC_KINDS };
