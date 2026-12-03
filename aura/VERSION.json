@@ -1,9 +1,53 @@
 {
- "version": "1.17.0",
- "codename": "Game Forge",
- "date": "2026-11-01",
+ "version": "1.17.1",
+ "codename": "Consolidation",
+ "date": "2026-12-03",
  "assertions": 4474,
  "releases": [
+  {
+   "version": "1.17.1",
+   "codename": "Consolidation",
+   "date": "2026-12-03",
+   "headline": "No new features. Every branch's work now lives on main, and the repository was verified against main's own history before anything was removed.",
+   "changes": [
+    {
+     "kind": "note",
+     "text": "**What this is.** `main` used to be a single \"Add files via upload\" commit that was a snapshot of PR #2 plus one uploaded patch file — the real development history lived on side branches. `main` is now consolidated around the full development line (1.17.0 Game Forge), which strictly contains that snapshot. No application code was rewritten and no feature was added."
+    },
+    {
+     "kind": "feature",
+     "text": "**What came in from branch-only work.** The OSINT module (`/osint`, 3 investigation classes, scope gate, 29-source registry, exports, AV quarantine) from the `OSINT` branch; plus Game Studio, Game Forge, 3D Models (`/models`), `/db`, `/controls`, the `/dev` sitemap, the capability registry (42 tools), the docgen pipeline, the failover box and the voice command interpreter. All 28 OSINT module files and all 8 OSINT test files are byte-identical to the `OSINT` branch tip."
+    },
+    {
+     "kind": "fix",
+     "text": "**Nothing from `main` was dropped.** Every file that existed in `main` is present: identical, or relocated by an earlier refactor with only path edits (`aura/*.py` → `aura/server/*.py`, docs → `aura/docs/`, wake test scripts → `aura/scripts/`, `wake_phrases.json` → `aura/voice/`). `AURA_Launcher.bat`, the only file with no counterpart, was restored as-is (superseded by `AURA.bat`, but kept rather than deleted)."
+    },
+    {
+     "kind": "note",
+     "text": "**PR #1's wake engine.** PR #1 (hybrid openWakeWord + Whisper custom-phrase fix, 545 lines) is superseded by an equivalent, wider implementation on this line: the same hybrid behaviour with constructor-injected mic/oww/whisper/http seams, so it is unit-testable with synthetic audio (1112 lines). `tests/test-wake-service.py` 52/52."
+    },
+    {
+     "kind": "note",
+     "text": "**Tests actually run (2026-12-03, Linux, CPU-only, no GPU and no microphone).** `tests/run-all.sh` with optional deps installed: **3428 assertions passing**. Every headless suite is green, including OSINT (scope, confidence, fetch, safefetch, registry, repo, e2e), wake-service 52/52, module-parse 127/127, features 181/181, docgen 94/94, database and persistence. Live HTTP checks below."
+    },
+    {
+     "kind": "note",
+     "text": "**Not tested — stated honestly.** The ~24 Playwright/browser suites (integration, devconsole, live page, phone page, layout overlap, visual suites) could NOT run: this sandbox cannot download a browser. `test-ollama-live` needs a real Ollama. Nothing requiring a microphone, wake hardware, a Windows desktop, or a display was exercised. `test-unicap` 85/89: the 4 failures are the suite's own sandbox assumption (it expects the repo under the home folder; this checkout lives in `/tmp`). `test-overlay-vdesk` 33/34: 1 failure needs a real `tkinter` display."
+    },
+    {
+     "kind": "fix",
+     "text": "**One real bug found, and it is NOT from this consolidation — it is on `main` too.** `GET /api/health` returns an empty 500 body and logs `AttributeError: module 'server.devices' has no attribute 'PAIRED'` (`server/serve.py:612`; `devices` tracks `_devices` + `list_devices()`). Present identically on `main`, `OSINT` and both arena branches, so it predates this work. It went unnoticed because `tests/test-master-matrix.py` covers `/api/health` but is not listed in `tests/run-all.sh`. Deliberately left unfixed here (fixing it would be an unrequested change); it needs a one-line fix plus wiring that suite into the battery."
+    },
+    {
+     "kind": "note",
+     "text": "**Live HTTP verification.** All 10 pages serve 200 (`/`, `/screen`, `/phone`, `/dev`, `/db`, `/osint`, `/models`, `/games`, `/forge`, `/controls`). `/api/version`, `/api/status`, `/api/ollama/status`, `/api/token`, `/api/dev/sitemap`, `/api/dev/files`, `/api/db/schema` (26 tables), `/api/db/flags`, `/api/db/settings`, `/api/db/usage/summary`, `/api/db/vault` all answer. `/api/action` rejects a missing token (401) and accepts the issued one. Chat messages, the chat index, settings and OSINT runs all survived a real server restart. A live OSINT run on `example.com` completed with 5 evidence items / 3 confirmed in 532 ms; the SSRF guard refused loopback, LAN, link-local and cloud-metadata URLs."
+    },
+    {
+     "kind": "security",
+     "text": "**Peer review of the private-vs-upstream comparison is deliberately not merged.** `antigravityide436-collab/NOVA` at `a5316c9` has not been copied, merged or cherry-picked into this tree — the comparison and integration plan are reported for approval first."
+    }
+   ]
+  },
   {
    "version": "1.17.0",
    "codename": "Game Forge",
