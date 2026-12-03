@@ -1,10 +1,30 @@
 {
- "version": "1.18.0",
- "codename": "Phase 1",
+ "version": "1.18.1",
+ "codename": "Dev Page Repaired",
  "date": "2026-12-03",
- "assertions": 4474,
+ "assertions": 4603,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.18.1",
+   "codename": "Phase 1 — Dev Page Repaired",
+   "date": "2026-12-03",
+   "headline": "The `/dev` page came back to life, and the test gate that should have caught it was taught to parse scripts the way a browser does.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**`/dev` was completely dead.** Its release notes, task timeline and SITEMAP button all did nothing, because the page's single `<script>` was a *classic* script with a `dbFetch` `import` inside its body. A browser rejects that with `Cannot use import statement outside a module` and abandons the whole block, so none of the handlers were ever registered."
+    },
+    {
+     "kind": "fix",
+     "text": "**Fixed by making the block a real module** — `<script>` → `<script type=\"module\">` with the import hoisted to the top. Verified with `node --check`, a DOM stub (both sitemap listeners register, the modal toggles open), and a live token round-trip to `/api/db/memory/episodes` returning 200."
+    },
+    {
+     "kind": "test",
+     "text": "**`test-module-parse.mjs` now distinguishes module scripts from classic ones.** It parsed every inline block as ESM, which is exactly why the bug shipped: an `import` in a classic script is legal ESM but fatal in a browser. Classic blocks are now checked with `vm.Script`, module blocks with `SourceTextModule`. Reintroducing the bug makes the gate fail; restoring the fix makes it pass. 129/129."
+    }
+   ]
+  },
   {
    "version": "1.18.0",
    "codename": "Phase 1 — Checkpoint",
