@@ -329,7 +329,7 @@ export function registerScreenPlugin(registry, ctx) {
             return 'Usage: `/doc ppt on quantum computing` · `/doc sheet of my monthly budget` '
               + '· `/doc report on climate policy`';
           }
-          const { detectDocRequest, outline, describeSpec, DOC_KINDS } =
+          const { detectDocRequest, extractImageSources, outline, describeSpec, DOC_KINDS } =
             await import('../ai/doc-agent.js');
           // "/doc ppt on X" has no verb, so give the detector one.
           const req = detectDocRequest(`make ${text}`) || detectDocRequest(text);
@@ -346,6 +346,8 @@ export function registerScreenPlugin(registry, ctx) {
           const o = await outline({
             kind: req.kind, topic: req.topic, ai: c.ai,
             slides: req.slides || 0, audience: req.audience || '',
+            details: req.details || '',
+            imageSources: extractImageSources(`${req.details || ''} ${text}`),
             // §15: research first, but only when the topic needs current facts.
             research: async (t) => {
               try {
@@ -361,10 +363,14 @@ export function registerScreenPlugin(registry, ctx) {
           const notes = [];
           if (o.researched) notes.push('grounded in live web research');
           if (o.deckReport?.repaired) notes.push('weak slides were auto-repaired by the model');
+          if ((o.imagesPlaced || 0) > 0 && r.embedded_images > 0) notes.push(`${r.embedded_images} image(s) embedded`);
+          if (r.failed_images?.length) notes.push(`could not embed: ${r.failed_images.slice(0, 2).join('; ')}`);
           if (r.validation && !r.validation.ok) notes.push(`validation: ${r.validation.issues.slice(0, 2).join('; ')}`);
           const src = o.source === 'offline-template'
             ? '\n\n_Built from AURA\'s offline template — no model was available._'
-            : `\n\n_Outlined by ${o.source}${o.model ? ` (${o.model})` : ''}._`
+            : `\n\n_Outlined by ${o.source}${o.model ? ` (${o.model})` : ''}`
+              + (o.source.startsWith('fallback:') ? ' — selected backend was unusable, so this one ran.' : '')
+              + '._'
               + (notes.length ? `\n\n_${notes.join('. ')}._` : '');
           return `${DOC_KINDS[req.kind].icon} **${DOC_KINDS[req.kind].label} created**\n\n`
             + `${describeSpec(req.kind, o.spec)}\n\n`
@@ -406,12 +412,18 @@ export function registerScreenPlugin(registry, ctx) {
       },
 
       {
-        name: 'devices', aliases: ['device'], usage: '/devices [pair|list]',
-        help: 'Pair and inspect companion devices (phone)',
+        name: 'devices', aliases: ['device'],
+        usage: '/devices [pair|list|battery|apps|open|notify|vibrate|locate|ping|caps|unpair|allow|deny|policy|help]',
+        help: 'Pair and control companion devices (phone): list, battery, apps, open, notify, locate, policy…',
         run: async (args, c) => {
           const A = c.ui?.actions;
           if (!A?.available) return '⚠ No action bridge. Restart with `--allow-actions`.';
-          const sub = (args || 'list').trim().toLowerCase();
+          const parts = (args || '').trim().split(/\s+/);
+          const sub = (parts.shift() || 'list').toLowerCase();
+          const rest = parts.join(' ').trim();
+          // pair + list keep their rich chat formatting; every other
+          // subcommand runs the SAME canonical device command as the
+          // terminal /phone (devices.command) — one function, never forked.
           if (sub === 'pair') {
             const r = await A.devicePairStart();
             return r.ok
@@ -420,20 +432,24 @@ export function registerScreenPlugin(registry, ctx) {
                 + `Valid for 3 minutes.`
               : `⚠ ${r.message}`;
           }
-          const st = await A.deviceList();
-          if (!st.devices?.length) {
-            return '**No devices paired.**\n\nRun `/devices pair`, then open '
-              + '`/phone` on the handset over your LAN.\n\n'
-              + `_Transport: ${st.transportNote || ''}_`;
+          if (sub === 'list' || sub === 'device' || sub === 'status') {
+            const st = await A.deviceList();
+            if (!st.devices?.length) {
+              return '**No devices paired.**\n\nRun `/devices pair`, then open '
+                + '`/phone` on the handset over your LAN.\n\n'
+                + `_Transport: ${st.transportNote || ''}_`;
+            }
+            return `**PAIRED DEVICES** (${st.connected}/${st.count} connected)\n\n`
+              + st.devices.map(d =>
+                `${d.status === 'connected' ? '🟢' : '⚪'} **${d.name}** \`${d.id}\`\n`
+                + `   ${d.platform} · ${d.capabilities.join(', ') || 'no capabilities'}\n`
+                + `   ${d.latencyMs != null ? `${d.latencyMs}ms · ` : ''}`
+                + `${d.battery != null ? `battery ${d.battery}% · ` : ''}`
+                + `${d.actionsAcked}/${d.actionsSent} actions acked`).join('\n\n')
+              + `\n\n_Try: "/devices open youtube" or "open youtube on my phone"_`;
           }
-          return `**PAIRED DEVICES** (${st.connected}/${st.count} connected)\n\n`
-            + st.devices.map(d =>
-              `${d.status === 'connected' ? '🟢' : '⚪'} **${d.name}** \`${d.id}\`\n`
-              + `   ${d.platform} · ${d.capabilities.join(', ') || 'no capabilities'}\n`
-              + `   ${d.latencyMs != null ? `${d.latencyMs}ms · ` : ''}`
-              + `${d.battery != null ? `battery ${d.battery}% · ` : ''}`
-              + `${d.actionsAcked}/${d.actionsSent} actions acked`).join('\n\n')
-            + `\n\n_Try: "open youtube on my phone"_`;
+          const r = await A.deviceCommand(sub, rest);
+          return r?.ok ? r.message : `⚠ ${r?.message || 'Device command failed.'}`;
         },
       },
 

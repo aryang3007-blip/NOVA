@@ -1,0 +1,124 @@
+/* NOVA Game Forge — standalone page (same visual family as /games, /osint). */
+:root {
+  --bg: #0a0d12;
+  --panel: #10151d;
+  --panel2: #141b25;
+  --line: #1f2a38;
+  --text: #d7e3ef;
+  --muted: #7f93a8;
+  --accent: #64b5ff;
+  --ok: #57d9a3;
+  --warn: #f2c14e;
+  --bad: #ff7a7a;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .02em; }
+h2 { font-size: 13px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .12em; color: #9fb4c8; }
+.top {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+  padding: 22px 26px 14px; border-bottom: 1px solid var(--line);
+}
+.sub { margin: 0; color: var(--muted); font-size: 13px; max-width: 780px; }
+.top-links { display: flex; gap: 16px; font-size: 13px; white-space: nowrap; }
+.layout {
+  display: grid; grid-template-columns: minmax(340px, 420px) 1fr; gap: 18px;
+  padding: 18px 26px 40px; align-items: start;
+}
+@media (max-width: 1050px) { .layout { grid-template-columns: 1fr; } }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px;
+}
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.card-head h2 { margin: 0; }
+textarea, input[type=text], input[type=password], select {
+  width: 100%; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  font: inherit; outline: none;
+}
+textarea:focus, input:focus, select:focus { border-color: #2f4a66; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.row.tight { margin: 0; }
+.row select, .row input[type=text], .row input[type=password] { flex: 1 1 160px; width: auto; }
+.btn {
+  background: #1b6ed6; color: #fff; border: 0; border-radius: 8px;
+  padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
+}
+.btn:hover { background: #2380f0; }
+.btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+.btn.ghost:hover { border-color: #33506d; background: #131b25; }
+.btn.small { padding: 7px 12px; font-size: 13px; }
+.btn.disabled { opacity: .4; pointer-events: none; }
+.hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.muted { color: var(--muted); }
+.chip {
+  font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line);
+  color: var(--muted); background: #0d131b;
+}
+.chip.ok { color: var(--ok); border-color: #1f4b3a; background: #0d1c16; }
+.chip.warn { color: var(--warn); border-color: #4b3f1f; background: #1c170d; }
+.chip.bad { color: var(--bad); border-color: #4b2323; background: #1c0d0d; }
+.chip.run { color: var(--accent); border-color: #1f3a4b; background: #0d1620; }
+.progress { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.progress li {
+  display: flex; gap: 10px; align-items: baseline; padding: 7px 10px;
+  background: var(--panel2); border: 1px solid transparent; border-radius: 7px;
+  font-size: 13px;
+}
+.progress li.warn { border-color: #4b3f1f; }
+.progress li.error { border-color: #4b2323; color: #ffb3b3; }
+.progress li.ok { border-color: #1f4b3a; }
+.progress .stage { min-width: 92px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+#preview {
+  width: 100%; height: 460px; border: 1px solid var(--line); border-radius: 8px;
+  background: #05070a; display: block;
+}
+.fileview {
+  margin: 0; max-height: 320px; overflow: auto; background: #0b1017;
+  border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+  font: 12px/1.6 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  white-space: pre-wrap; word-break: break-word;
+}
+.versions { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.versions li {
+  display: flex; justify-content: space-between; gap: 10px; align-items: center;
+  background: var(--panel2); border-radius: 7px; padding: 7px 10px; font-size: 13px;
+}
+.versions .v-actions { display: flex; gap: 6px; }
+.versions button {
+  background: transparent; border: 1px solid var(--line); color: var(--muted);
+  border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer;
+}
+.versions button:hover { color: var(--text); border-color: #33506d; }
+.providers { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.provider {
+  display: flex; justify-content: space-between; gap: 10px; align-items: baseline;
+  border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font-size: 13px;
+}
+.provider .pill { font-size: 11px; padding: 2px 7px; border-radius: 999px; }
+.provider .pill.on { background: #0d1c16; color: var(--ok); border: 1px solid #1f4b3a; }
+.provider .pill.off { background: #1c0d0d; color: var(--bad); border: 1px solid #4b2323; }
+.notice {
+  margin: 14px 26px 0; padding: 10px 14px; border-radius: 8px;
+  background: #101b25; border: 1px solid #1f3a4b; color: #b9d8ee; font-size: 13px;
+}
+.notice.bad { background: #1c0d0d; border-color: #4b2323; color: #ffb3b3; }
+.notice.ok { background: #0d1c16; border-color: #1f4b3a; color: #b9f2d8; }
+.hidden { display: none !important; }
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details[open] > summary { margin-bottom: 12px; }
+.md h2 { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--text); margin-bottom: 6px; }
+.md table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12.5px; }
+.md td { border-bottom: 1px solid var(--line); padding: 5px 6px; vertical-align: top; }
+.md td:first-child { color: var(--muted); width: 34%; }
+.md code { background: #0b1017; padding: 1px 5px; border-radius: 4px; }
+.md blockquote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid #2f4a66; color: var(--muted); }

@@ -11,6 +11,7 @@ import { state } from '../core/state.js';
 import { config } from '../core/config.js';
 import { evaluateMath, convertUnits, formatNumber } from '../ai/local-core.js';
 import { liveData } from '../realtime/live-data.js';
+import { matchGameTemplate, inferOsintTarget } from '../core/intent-keywords.js';
 
 export function registerBuiltins(registry, ctx) {
   const { ai, vision, voice, avatar, audio, ui } = ctx;
@@ -29,6 +30,76 @@ export function registerBuiltins(registry, ctx) {
     }],
   });
 
+  /* ── motd / about — version + management page shortcuts ─────────── */
+  registry.register({
+    id: 'motd', name: 'About', description: 'Version, build info and management pages.',
+    commands: [{
+      name: 'motd', aliases: ['about', 'info', 'version'], usage: '/motd',
+      help: 'Version, build + management page shortcuts',
+      run: async (_a, c) => {
+        let ver = null, st = null;
+        try {
+          ver = await (await fetch('/api/version', { cache: 'no-store' })).json();
+        } catch { /* offline-serving from the page; honest below */ }
+        try {
+          st = await (await fetch('/api/status', { cache: 'no-store' })).json();
+        } catch { /* same */ }
+        const v = (ver && ver.ok) ? `**NOVA v${ver.version}** — ${ver.codename || ''} (${ver.date || '—'})` : '**NOVA** — version endpoint unreachable';
+        const bridge = st ? (st.actionsEnabled ? '🟢 actions enabled' : '🟡 actions off (`--allow-actions`)') : '🟡 server off';
+        const os = st?.os ? ` · ${st.os}` : '';
+        // Phone status broadcast: whatever the bridge says about paired
+        // devices is always in /motd — one canonical source, never faked.
+        let devLine = '';
+        try {
+          const A = c.ui?.actions;
+          if (A?.available) {
+            const d = await A.deviceList();
+            const devs = d?.devices || [];
+            devLine = devs.length
+              ? devs.map(x => `• 📱 **${x.name}** \`${x.id}\` — ${x.status === 'connected' ? '🟢 connected' : '⚪ offline'}`
+                  + (x.battery != null ? ` · battery ${x.battery}%` : '')
+                  + (x.latencyMs != null ? ` · ${x.latencyMs}ms` : '')).join('\n')
+              : '• 📱 No device paired — `/devices pair` to connect your phone.';
+          } else {
+            devLine = '• 📱 Device bridge offline (restart with `--allow-actions`)';
+          }
+        } catch {
+          devLine = '• 📱 Device status unavailable';
+        }
+        return `${v}\n\n_${bridge}${os}_\n\n${devLine}\n\n` +
+          `• \`/controls\` — Master Controls (features on/off)\n` +
+          `• \`/db\` — Database manager (settings, budget, usage, backup)\n` +
+          `• \`/dev\` — this build's release notes\n` +
+          `• \`/help\` — every chat command`;
+      },
+    }],
+  });
+
+  /* ── ping — server round trip + subsystem health ────────────────── */
+  registry.register({
+    id: 'ping', name: 'Ping', description: 'Round-trip latency and subsystem health.',
+    commands: [{
+      name: 'ping', aliases: ['health'], usage: '/ping',
+      help: 'Server round-trip latency + subsystem health',
+      run: async () => {
+        const t0 = performance.now();
+        try {
+          const r = await fetch('/api/health', { cache: 'no-store' });
+          const ms = Math.round(performance.now() - t0);
+          const j = await r.json();
+          const svc = j?.services || {};
+          const line = (k, v) => `• ${k}: ${v?.status || '?'}`;
+          return `**PONG** — ${ms} ms (HTTP ${r.status})\n\n`
+            + ['core', 'ollama', 'wake', 'stt', 'tts', 'vision', 'devices', 'docgen']
+                .filter(k => svc[k]).map(k => line(k, svc[k])).join('\n')
+            + `\n\n_uptime ${Math.round((j?.uptime || 0) / 60)} min_`;
+        } catch (e) {
+          return `⚠ No server: ${e.message}. Start it with \`python server/serve.py\`.`;
+        }
+      },
+    }],
+  });
+
   /* ── clock ─────────────────────────────────────────────────────── */
   registry.register({
     id: 'clock', name: 'Clock', description: 'Time, date and timers.',
@@ -41,8 +112,8 @@ export function registerBuiltins(registry, ctx) {
         },
       },
       {
-        name: 'timer', usage: '/timer <seconds> [label]', help: 'Set a countdown that really fires',
-        run: async (args) => {
+        name: 'timer', usage: '/timer <seconds> [label]', help: 'Set a countdown that really fires (and buzzes your phone)',
+        run: async (args, c) => {
           const m = /^(\d+)\s*(.*)$/.exec(args.trim());
           if (!m) return 'Usage: `/timer 60 tea`';
           const secs = parseInt(m[1], 10);
@@ -52,8 +123,22 @@ export function registerBuiltins(registry, ctx) {
             bus.emit(EV.UI_TOAST, { type: 'success', text: `⏰ ${label} — time's up!`, duration: 8000 });
             audio?.sfx('confirm');
             voice?.output?.speak(`${label} complete.`);
+            // Timer → phone notify: when the countdown fires, the paired
+            // phone is buzzed AND notified (same canonical device command;
+            // fail-silent when no bridge/device — the timer itself is real).
+            const A = c.ui?.actions;
+            if (A?.available) {
+              A.deviceCommand('notify', `⏰ ${label} — time's up!`)
+                .then((r) => {
+                  if (r?.ok) {
+                    A.deviceCommand('vibrate', '400').catch(() => {});
+                    bus.emit(EV.UI_TOAST, { type: 'info', text: '📱 Phone notified.' });
+                  }
+                })
+                .catch(() => {});
+            }
           }, secs * 1000);
-          return `⏱ Timer armed: **${secs}s** (${label}). I'll announce it out loud.`;
+          return `⏱ Timer armed: **${secs}s** (${label}). I'll announce it out loud — and buzz your phone.`;
         },
       },
     ],
@@ -304,6 +389,58 @@ export function registerBuiltins(registry, ctx) {
     ],
   });
 
+  /* ── demo deck — canned 5 slides, zero model calls ─────────────────
+   * For the competition / a quick showcase: /demo builds a REAL pptx
+   * straight from a fixed spec. No language model is consulted, so it
+   * works on a stage with no internet, no API key, no Ollama pull.
+   * Honest about that on the slide and in the transcript. */
+  registry.register({
+    id: 'demo', name: 'Demo Deck', description: 'Instant canned 5-slide AURA showcase deck (no model needed).',
+    commands: [{
+      name: 'demo', aliases: ['demodeck', 'showcase'], usage: '/demo',
+      help: 'Build a canned 5-slide AURA showcase deck — no model, works offline',
+      run: async (_args, c) => {
+        const A = c.ui?.actions;
+        if (!A?.available) return '⚠ No action bridge. Restart with `python serve.py --allow-actions`.';
+        const caps = await A.docCapabilities();
+        if (!caps?.pptx) {
+          return '⚠ PowerPoint generation needs python-pptx on the server:\n```\npip install python-pptx\n```';
+        }
+        const spec = {
+          title: 'AURA — Live Demo',
+          subtitle: 'Five slides, zero model calls — built by the deterministic demo template.',
+          slides: [
+            { kind: 'title', title: 'AURA', purpose: 'Cover',
+              bullets: ['Adaptive Unified Response Assistant'] },
+            { kind: 'bullets', title: 'What AURA is', purpose: 'Frame',
+              bullets: ['A desktop AI assistant that runs in the browser',
+                        'Voice, vision, gestures and an avatar',
+                        'No cloud required for the core'] },
+            { kind: 'bullets', title: 'Feature tour', purpose: 'Showcase',
+              bullets: ['Open apps and control media',
+                        'Recognise faces and gestures',
+                        'Generate slides, sheets and documents',
+                        'Open YouTube on your phone'] },
+            { kind: 'bullets', title: 'Live demo', purpose: 'Flow',
+              bullets: ['/motd — system status',
+                        '/devices locate — find the phone',
+                        '/demo — this deck, built now',
+                        '/status — full diagnostics'] },
+            { kind: 'conclusion', title: 'Try it yourself', purpose: 'Close',
+              bullets: ['Type /help for every command',
+                        'Open /controls to turn features on or off',
+                        'Ask AURA anything'] },
+          ],
+        };
+        const r = await A.docBuild('pptx', spec, c.ui?.docFolder?.());
+        if (!r?.ok) return `⚠ ${r?.message || 'Could not build the deck.'}`;
+        return `📽 **AURA demo deck created** — 5 slides, built from the canned template (no model was consulted).\n\n` +
+               `\`${r.path}\`  ·  ${(r.bytes / 1024).toFixed(1)} KB\n\n` +
+               `_Run \`/demo\` again any time — it never needs internet or a model._`;
+      },
+    }],
+  });
+
   /* ── web research (real: ddgs + trafilatura via serve.py) ───────── */
   registry.register({
     id: 'search', name: 'Web Search',
@@ -447,6 +584,53 @@ export function registerBuiltins(registry, ctx) {
           if (!a) return 'Usage: `/media play|pause|next|prev`';
           const r = await c.ui.actions.media(a);
           return r.ok ? `✅ ${r.message}` : `⚠ ${r.message}`;
+        },
+      },
+      {
+        name: 'music', usage: '/music [song|playlist|open youtube|open spotify]',
+        help: 'Play music: web players or direct song links',
+        run: async (args, c) => {
+          const A = c.ui?.actions;
+          const q = (args || '').trim();
+          // No query → the three routes: screen-control resume, YouTube
+          // Music, Spotify. Saying the number runs it (pending choice).
+          if (!q) {
+            c.ui?.armPendingChoice?.([
+              { label: 'Resume what\'s playing', cmd: '/media play' },
+              { label: 'YouTube Music', cmd: '/music open youtube' },
+              { label: 'Spotify', cmd: '/music open spotify' },
+            ]);
+            return '🎵 **How should we play it?** — say the number, or name a song (`/music despacito`)\n\n'
+              + '1️⃣ **Resume** — toggle whatever\'s playing via screen control (`/media play`)\n'
+              + '2️⃣ **YouTube Music** — [open the web player](https://music.youtube.com/)\n'
+              + '3️⃣ **Spotify** — [open the web player](https://open.spotify.com/)\n\n'
+              + '_For a specific track say “play despacito” — for Spotify results say “play X on spotify”._';
+          }
+          const om = /^open\s+(youtube|yt music|youtubemusic|spotify)\b/i.exec(q);
+          if (om) {
+            const spot = /spotify/i.test(om[1]);
+            const url = spot ? 'https://open.spotify.com/' : 'https://music.youtube.com/';
+            const label = spot ? 'Spotify' : 'YouTube Music';
+            if (A?.available) {
+              const r = await A.openUrl(url);
+              return r.ok ? `✅ ${r.message}` : `⚠ ${r.message}\n\nOr open it yourself: [${label}](${url})`;
+            }
+            return `🔗 [${label}](${url})\n\n_(action bridge offline — tap the link, or restart with \`--allow-actions\` and I'll open it for you)_`;
+          }
+          // "X on spotify/youtube" → that service's search; anything else →
+          // YouTube search. Both are direct redirections to the track.
+          const sm = /^(.*?)\s+on\s+(spotify|youtube|yt)$/i.exec(q);
+          const query = ((sm ? sm[1] : q) || '').trim() || q;
+          const spot = sm ? /spotify/i.test(sm[2]) : false;
+          const url = spot
+            ? `https://open.spotify.com/search/${encodeURIComponent(query)}`
+            : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+          const label = `${query} (${spot ? 'Spotify' : 'YouTube'})`;
+          if (A?.available) {
+            const r = await A.openUrl(url);
+            return r.ok ? `🎵 **${label}**\n\n✅ ${r.message}` : `🎵 **${label}**\n\n⚠ ${r.message}\n\n[${label}](${url})`;
+          }
+          return `🎵 **${label}**\n\n🔗 [${label}](${url})\n\n_(bridge offline — tap the link, or restart with \`--allow-actions\`)_`;
         },
       },
       {
@@ -632,6 +816,554 @@ export function registerBuiltins(registry, ctx) {
     commands: [{
       name: 'ar', usage: '/ar', help: 'Enter AR mode',
       run: async () => ui.toggleAR(),
+    }],
+  });
+
+  /* ── 3D models ─────────────────────────────────────────────────── */
+  registry.register({
+    id: 'model3d', name: '3D Models', description: 'Build and fetch renderable 3D models.',
+    commands: [{
+      name: '3d', aliases: ['model', 'model3d'], usage: '/3d <what to build> | list',
+      help: 'Build a 3D model (library → AI → local sketch), or list yours',
+      run: async (a) => {
+        const q = String(a || '').trim();
+        if (!q) return 'Say what to build: `/3d iron man mark 42` — or `/3d list` for what you have.';
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        if (/^list$/.test(q)) {
+          let res = null;
+          try {
+            const r = await fetch('/api/action', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+              body: JSON.stringify({ action: 'model3d_list', params: {} }) });
+            res = await r.json();
+          } catch (e) { return `⚠ Model list failed: ${e.message}`; }
+          const models = (res && res.ok === true && res.models) || [];
+          if (!models.length) return 'No 3D models yet — say “build me a 3D dragon” and I\'ll make one.';
+          const lines = ['🧊 **Your 3D models**:'];
+          for (const m of models.slice(0, 12)) {
+            lines.push(`• [${m.name || m.id}](${m.viewerUrl || '/models'})`);
+          }
+          if (models.length > 12) lines.push(`• …and ${models.length - 12} more on the [3D Models page](/models).`);
+          return lines.join('\n');
+        }
+        let res;
+        try {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action: 'model3d_create', params: { query: q } }) });
+          res = await r.json();
+        } catch (e) { return `⚠ 3D build request failed: ${e.message}`; }
+        if (!res || res.ok !== true) return `⚠ Could not build that model: ${res?.message || 'unknown error'}`;
+        const m = res.model;
+        return `🧊 Built **${m.name}** via *${m.provider}* (${m.source}).\n\n[Open in 3D viewer](${m.viewerUrl})`;
+      },
+    }],
+  });
+
+  /* ── play a game ───────────────────────────────────────────────── */
+  registry.register({
+    id: 'play', name: 'Play a game', description: 'Installed games, quick access, store.',
+    commands: [{
+      name: 'play', usage: '/play [game]', help: 'What games can I play? (name one to play it)',
+      run: async (_a, c) => {
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        // "/play snake" — find a built game by title/template, else build the
+        // known template instantly, else offer AI generation. One phrase in,
+        // something playable out.
+        const want = String(_a || '').trim();
+        if (want) {
+          let list = null;
+          try { list = await act('game_list'); } catch (e) { return `⚠ Game lookup failed: ${e.message}`; }
+          const games = (list && list.ok === true && list.games) || [];
+          const low = want.toLowerCase();
+          const hit = games.find(g => String(g.title || '').toLowerCase().includes(low)
+                                   || String(g.template || '').toLowerCase() === low);
+          if (hit) {
+            c?.ui?.toast?.('success', `Opening “${hit.title}”.`);
+            return `🎮 **${hit.title}**\n\n[▶ Play ↗](${hit.playUrl}) · [Preview](${hit.previewUrl})`;
+          }
+          const tpl = matchGameTemplate(want);
+          if (tpl) {
+            let made = null;
+            try { made = await act('game_create', { template: tpl, params: {} }); }
+            catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+            if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+            const g = made.game;
+            c?.ui?.toast?.('success', `Built “${g.title}”.`);
+            return `🎮 Built **${g.title}** instantly.\n\n[▶ Play ↗](${g.playUrl}) · [Preview](${g.previewUrl})`;
+          }
+          c?.ui?.armPendingChoice?.([{ label: `Create “${want}” with AI`, cmd: `/gamegen ${want}` }]);
+          return `No **${want}** yet — say **1** and I'll generate one with AI (takes about a minute), or “create a ___ game” any time.`;
+        }
+        let res;
+        try {
+          res = await act('app_games');
+        } catch (e) { return `⚠ Game lookup failed: ${e.message}`; }
+        if (!res || res.ok !== true) return `⚠ Could not scan installed apps: ${res?.message || 'unknown error'}`;
+        let pinned = [];
+        try {
+          const gl = await act('game_list');
+          if (gl && gl.ok === true) pinned = (gl.games || []).filter(g => g.pinned);
+        } catch {}
+        const found = res.games || [];
+        const lines = [];
+        if (found.length) {
+          lines.push('🎮 **Installed games** — say the number, or `/open <name>`:');
+          found.slice(0, 9).forEach((g, i) => lines.push(`${i + 1}. **${g.name}** — \`/open ${g.name}\``));
+          if (found.length > 9) lines.push(`• …and ${found.length - 9} more.`);
+          // Numbered voice follow-up: "two" launches game 2 (60 s window).
+          c?.ui?.armPendingChoice?.(found.slice(0, 9).map(g => ({ label: g.name, cmd: `/open ${g.name}` })));
+        } else {
+          lines.push('No installed games spotted (I look for names like Roblox, Steam, Minecraft).');
+          if (!pinned.length) {
+            // Generation is the LAST resort: names first, always — but with
+            // nothing to play, offer to build one.
+            c?.ui?.armPendingChoice?.([{ label: 'Surprise me with a game', cmd: '/gamegen surprise' }]);
+            lines.push('', '🎲 **Nothing to play?** Say **1** and I\'ll build you a surprise game — or “create a ___ game”.');
+          }
+        }
+        if (pinned.length) {
+          lines.push('', '📌 **Your Quick-access web games**:');
+          pinned.forEach(g => lines.push(`• [${g.title}](${g.playUrl})`));
+        }
+        const store = String(res.store_search || '').replace('{q}', 'games');
+        lines.push('', `More in the store: [search “games”](${store})`);
+        return lines.join('\n');
+      },
+    },
+    {
+      name: 'bored', aliases: ['entertain'], usage: '/bored', help: 'Bored? Pick music or a game',
+      run: async (_a, c) => {
+        // Numbered voice follow-up: "one" → music, "two" → games.
+        c?.ui?.armPendingChoice?.([
+          { label: 'Play music', cmd: '/music' },
+          { label: 'Play a game', cmd: '/play' },
+        ]);
+        return '🎲 **Bored? Say the number:**\n\n'
+          + '1️⃣ **Play music** — web player, resume, or a specific song (`/music`)\n'
+          + '2️⃣ **Play a game** — installed + quick-access web games (`/play`)\n\n'
+          + '_Or just say “play some music” / “play a game”._';
+      },
+    },
+    {
+      name: 'gamegen', aliases: ['creategame', 'makegame'], usage: '/gamegen [idea|surprise]',
+      help: 'Create a game: instant classic or AI-generated',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        const q = String(args || '').trim();
+        if (!q) {
+          ui?.armPendingChoice?.([{ label: 'Surprise me', cmd: '/gamegen surprise' }]);
+          return '🎮 **What kind of game?** Say “create a racing game” — or say **1** for a surprise classic.';
+        }
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const card = (g, how) => {
+          ui?.toast?.('success', `Your game “${g.title}” is ready.`);
+          return `🎮 ${how} **${g.title}**!\n\n[▶ Play ↗](${g.playUrl}) · [Preview](${g.previewUrl})`;
+        };
+        // Surprise = a random built-in template (instant, no AI wait).
+        if (/^surprise(\s+me)?$/.test(q.toLowerCase())) {
+          let caps = null;
+          try { caps = await act('game_capabilities'); }
+          catch (e) { return `⚠ Studio unreachable: ${e.message}`; }
+          const ids = ((caps && caps.ok === true && caps.templates) || []).map(t => t.id).filter(Boolean);
+          if (!ids.length) return `⚠ Studio has no templates right now: ${caps?.message || 'pipeline off?'}`;
+          const pick = ids[Math.floor(Math.random() * ids.length)];
+          let made = null;
+          try { made = await act('game_create', { template: pick, params: {} }); }
+          catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+          if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+          return card(made.game, 'Your surprise is');
+        }
+        // Known template ("snake", "tic tac toe") → instant, no LLM.
+        const tpl = matchGameTemplate(q);
+        if (tpl) {
+          let made = null;
+          try { made = await act('game_create', { template: tpl, params: {} }); }
+          catch (e) { return `⚠ Could not build that game: ${e.message}`; }
+          if (!made || made.ok !== true) return `⚠ Could not build that game: ${made?.message || 'unknown error'}`;
+          return card(made.game, 'Built');
+        }
+        // Anything else → AI generation. Slow (local model, ~a minute), so:
+        // heads-up NOW (visible + spoken), popup + links when it's done.
+        ui?.pushSystemMessage?.(`🎮 Creating your game (“${q}”) — this takes about a minute, I'll pop it up when it's done.`);
+        try { ui?.voice?.output?.speak?.(`Creating your game. I'll let you know when it's ready.`); } catch {}
+        let res = null;
+        try {
+          res = await act('game_generate', { prompt: q });
+        } catch (e) { return `⚠ Generation failed: ${e.message}\n\nTip: “play snake” builds an instant classic with no AI wait.`; }
+        if (!res || res.ok !== true) {
+          return `⚠ Couldn't generate that: ${res?.message || 'unknown error'}\n\nTip: “play snake” builds an instant classic with no AI wait.`;
+        }
+        return card(res.game, 'Created');
+      },
+    }],
+  });
+
+  /* ── NOVA Game Forge (parallel to /gamegen; bigger, planned builds) ── */
+  const FORGE_JOB_KEY = 'aura.forge.lastJob';
+  registry.register({
+    id: 'forge', name: 'Game Forge', description: 'Plan, build, test, revise and export a browser game.',
+    commands: [{
+      name: 'forge', usage: '/forge <idea> | status | edit <change> | undo | export | demo | list',
+      help: 'Build a game from a description (Arena AI or local model), with revisions and versions',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const say = (t) => { try { ui?.voice?.output?.speak?.(t); } catch {} };
+        const raw = String(args || '').trim();
+        const low = raw.toLowerCase();
+
+        const PROJECT_KEY = 'aura.forge.lastProject';
+        const lastProject = () => { try { return localStorage.getItem(PROJECT_KEY) || ''; } catch { return ''; } };
+        const rememberProject = (id) => { try { localStorage.setItem(PROJECT_KEY, id || ''); } catch {} };
+
+        async function waitJob(jobId, ms) {
+          const until = Date.now() + (ms || 45000);
+          let job = null;
+          while (Date.now() < until) {
+            const r = await act('forge_job', { jobId });
+            job = r && r.job;
+            if (!job) return null;
+            if (job.status !== 'running') return job;
+            await new Promise((res) => setTimeout(res, 1500));
+          }
+          return job;
+        }
+
+        function report(job) {
+          if (!job) return '⚠ Lost track of that build — open [/forge](/forge) to see it.';
+          const lines = (job.steps || []).slice(-4).map((s) => `- ${s.text}`);
+          const p = job.project;
+          const status = p ? p.status : job.status;
+          const head = status === 'build_failed'
+            ? `⚠ **Build failed**${job.error ? `: ${job.error}` : ''}`
+            : `✅ **${status.replace(/_/g, ' ')}**`;
+          const links = p
+            ? `\n\n[Play](${p.playUrl}) · [Preview](${p.previewUrl}) · [Forge](${'/forge'})`
+            : '';
+          const stuck = job.status === 'running'
+            ? '\n\nStill building in the background — say “forge status” or open [/forge](/forge).'
+            : '';
+          return `${head}\n${lines.join('\n')}${links}${stuck}`;
+        }
+
+        // no args → status + help
+        if (!raw) {
+          const caps = await act('forge_capabilities', {});
+          const ready = (caps?.providers || []).filter((p) => p.available).map((p) => p.label);
+          let out = '🛠 **Game Forge** — describe a game and I plan, build, validate and version it.\n\n'
+            + '`/forge <idea>` · `/forge demo` · `/forge edit <change>` · `/forge undo` · `/forge export`\n\n'
+            + (ready.length ? `Providers ready: ${ready.join(', ')}.` : 'No provider ready — add an Arena key on the [/forge](/forge) page or start local Ollama.');
+          const pid = lastProject();
+          if (pid) {
+            const g = await act('forge_get', { id: pid });
+            if (g?.ok) out += `\n\nCurrent project: **${g.project.title}** (v${g.project.currentVersion}, ${g.project.status}).`;
+          }
+          return out;
+        }
+
+        if (low === 'status') {
+          const jid = (() => { try { return localStorage.getItem(FORGE_JOB_KEY) || ''; } catch { return ''; } })();
+          if (jid) {
+            const job = await act('forge_job', { jobId: jid });
+            if (job?.ok) return report(job.job);
+          }
+          const pid = lastProject();
+          if (!pid) return 'No Forge build yet — say “forge <your game idea>”.';
+          const g = await act('forge_get', { id: pid });
+          if (!g?.ok) return '⚠ Could not read that project.';
+          const files = (g.project.files || []).length;
+          return `🛠 **${g.project.title}** — ${g.project.status}, v${g.project.currentVersion}, ${files} file(s).`
+            + `\n\n[Play](${g.project.playUrl}) · [Forge](${'/forge'})`;
+        }
+
+        if (low === 'list') {
+          const r = await act('forge_list', {});
+          const list = (r?.projects || []);
+          if (!list.length) return 'No Forge projects yet — say “forge <your game idea>”.';
+          return '🛠 **Forge projects**\n' + list.slice(0, 8).map((p) =>
+            `- **${p.title}** — ${p.status}, v${p.currentVersion}`).join('\n')
+            + '\n\nEverything lives on the [/forge](/forge) page.';
+        }
+
+        if (low === 'demo' || low === 'echo') {
+          ui?.pushSystemMessage?.('🛠 Building the bundled **ECHO** reference project through the full pipeline…');
+          const r = await act('forge_demo', {});
+          if (!r?.ok) return `⚠ ${r?.message || 'Could not start the demo.'}`;
+          const job = await waitJob(r.jobId, 40000);
+          if (job?.projectId) rememberProject(job.projectId);
+          say(job?.project ? 'ECHO is built and tested.' : 'ECHO is building.');
+          return report(job);
+        }
+
+        if (low === 'undo' || /^undo/.test(low)) {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const r = await act('forge_undo', { id: pid });
+          if (!r?.ok) return `⚠ ${r.message || 'Nothing to undo.'}`;
+          say('Reverted to the previous version.');
+          return `↩️ Restored **v${r.restoredFrom}** as v${r.version}. [Play](${r.project.playUrl})`;
+        }
+
+        if (low === 'export') {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const r = await act('forge_export', { id: pid });
+          if (!r?.ok) return `⚠ ${r.message || 'Export failed.'}`;
+          say('Exported. The download is starting.');
+          return `📦 ${r.message}\n\n[Download ZIP](${r.download})`;
+        }
+
+        const edit = /^edit\s+(.+)$/.exec(raw);
+        if (edit) {
+          const pid = lastProject();
+          if (!pid) return 'No Forge project yet — say “forge <your game idea>”.';
+          const change = edit[1].trim();
+          ui?.pushSystemMessage?.(`🛠 Changing the game: “${change}” — a checkpoint is saved first.`);
+          const r = await act('forge_modify', { id: pid, request: change });
+          if (!r?.ok) return `⚠ ${r.message || 'Could not start that change.'}`;
+          const job = await waitJob(r.jobId, 60000);
+          say(job?.status === 'done' ? 'Change applied.' : 'The change needs another look.');
+          return report(job);
+        }
+
+        // anything else is the idea itself
+        const idea = raw.slice(0, 1200);
+        ui?.pushSystemMessage?.(`🛠 Planning “${idea}” — spec, build, validation and a test run. This can take a few minutes.`);
+        say('Planning your game.');
+        const r = await act('forge_create', { idea });
+        if (!r?.ok) return `⚠ ${r.message || 'Could not start the build.'}`;
+        try { localStorage.setItem(FORGE_JOB_KEY, r.jobId); } catch {}
+        const job = await waitJob(r.jobId, 45000);
+        if (job?.projectId) rememberProject(job.projectId);
+        say(job && job.status !== 'running'
+          ? (job.status === 'error' ? 'The build failed. Details are on the Forge page.'
+             : 'Your game is built and tested.')
+          : 'Still building — I will keep going in the background.');
+        if (job && job.status !== 'running') {
+          ui?.pushSystemMessage?.(`🛠 Forge finished — ${job.project?.status || job.status}.`);
+        }
+        return report(job);
+      },
+    }],
+  });
+
+  /* ── osint by voice/text (same pipeline + scope gate as /osint) ───── */
+  registry.register({
+    id: 'osint', name: 'OSINT', description: 'Start investigations and check run status.',
+    commands: [{
+      name: 'osint', usage: '/osint <target> | verify <claim> | status',
+      help: 'Investigate a target, verify a claim, or list runs',
+      run: async (args, c) => {
+        const ui = c?.ui;
+        const A = ui?.actions;
+        const q = String(args || '').trim();
+        const ws = '[OSINT workspace](/osint)';
+        if (!q) return `Usage: \`/osint example.com\` · \`/osint verify <claim>\` · \`/osint status\`\n\nTrack everything in the ${ws}.`;
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        if (/^status$/.test(q)) {
+          let j = null;
+          try {
+            const r = await fetch('/api/db/osint/runs?limit=5',
+              { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
+            j = await r.json();
+          } catch (e) { return `⚠ Run list failed: ${e.message}`; }
+          const runs = (j && j.ok === true && j.runs) || [];
+          if (!runs.length) return `No investigations yet. Start one: \`/osint example.com\` — or open the ${ws}.`;
+          const lines = ['🔍 **Latest investigations**:'];
+          for (const r of runs.slice(0, 5)) {
+            const tgt = (r.banner && r.banner.target) || r.target || '?';
+            lines.push(`• \`${r.run_id}\` — **${tgt}** · ${r.state || '?'}`);
+          }
+          lines.push('', `Full detail in the ${ws}.`);
+          return lines.join('\n');
+        }
+        if (!A?.available) {
+          return `⚠ ${A?.disabledReason || 'Action bridge offline.'} Open the ${ws} instead (it queues locally).`;
+        }
+        const vm = /^verify\s+(?:that\s+|this\s+|the\s+claim\s+(?:that\s+)?)?(.+)$/i.exec(q);
+        const params = vm
+          ? { targetClass: 'claim_verify', targetType: 'claim_text', target: vm[1].trim(), intent: 'voice verify' }
+          : (() => {
+              const inf = inferOsintTarget(q);
+              if (!inf) return null;
+              return { targetClass: inf.targetClass, targetType: inf.targetType, target: inf.target, intent: 'voice investigate' };
+            })();
+        if (!params || !params.target) return `Say what to investigate: \`/osint example.com\`.`;
+        let r = null;
+        try { r = await A.osintRunCreate(params); }
+        catch (e) { return `⚠ Investigation failed to start: ${e.message}`; }
+        if (!r || r.ok !== true) {
+          // Scope refusals, ownership/attestation needs, pipeline-off: pass
+          // the verdict through VERBATIM — never paraphrase a safety gate.
+          const alt = r?.alternative ? `\n\n_${r.alternative}_` : '';
+          return `🛑 ${r?.message || 'Could not start that investigation.'}${alt}\n\nTrack it in the ${ws}.`;
+        }
+        ui?.toast?.('success', `Investigation ${r.state || 'started'}: ${params.target}`);
+        return `🔍 Investigation **${r.state || 'started'}** on **${params.target}** (\`${r.runId}\`).\n\nRuns take a while — track it in the ${ws}, or “osint status”.`;
+      },
+    }],
+  });
+
+  /* ── database by voice/text (status + snapshot backups) ─────────── */
+  registry.register({
+    id: 'dbcmd', name: 'Database', description: 'Database status and snapshot backups.',
+    commands: [
+      {
+        name: 'db', usage: '/db status|backup', help: 'Database status or snapshot backup',
+        run: async (args) => {
+          const sub = String(args || '').trim().toLowerCase();
+          if (!sub) return 'Usage: `/db status` or `/db backup`.';
+          if (sub !== 'status' && sub !== 'backup') return 'Usage: `/db status` or `/db backup`.';
+          let token = '';
+          try {
+            token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+          } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+          if (sub === 'status') {
+            let j = null;
+            try {
+              const r = await fetch('/api/db/status', { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
+              j = await r.json();
+            } catch (e) { return `⚠ Database status failed: ${e.message}`; }
+            const d = (j && j.db) || {};
+            const kb = d.sizeBytes != null ? (d.sizeBytes / 1024) : 0;
+            const size = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+            const keys = Array.isArray(j?.vault) ? j.vault : [];
+            return `🗄 **Database** — schema v${d.version ?? '?'} · integrity ${d.integrity || '?'} · ${size}\n`
+              + `_${d.path || ''}_\n`
+              + (keys.length ? `API keys on file: ${keys.join(', ')}.` : 'No API keys on file — add them in Settings.');
+          }
+          let j = null;
+          try {
+            const r = await fetch('/api/db/backup', { method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token }, body: '{}' });
+            j = await r.json();
+          } catch (e) { return `⚠ Backup failed: ${e.message}`; }
+          if (!j || j.ok !== true) return `⚠ Backup failed: ${j?.message || 'unknown error'}`;
+          return `✅ Database backed up to\n\`${j.path}\``;
+        },
+      },
+      {
+        name: 'flag', usage: '/flag on|off <page>', help: 'Switch a page on/off (games, models, osint, db, phone, dev, live)',
+        run: async (args) => {
+          const KNOWN = { games: 'Game Studio', models: '3D Models', osint: 'OSINT workspace',
+                          db: 'Database manager', phone: 'Phone companion', dev: 'Developer page',
+                          live: 'AURA Live', controls: 'Master Controls' };
+          const m = /^(on|off)\s+([a-z0-9]+)$/.exec(String(args || '').trim().toLowerCase());
+          if (!m || !KNOWN[m[2]]) {
+            return 'Usage: `/flag on|off <page>` — pages: games, models, osint, db, phone, dev, live.';
+          }
+          const r = await setFlag(`page.${m[2]}`, m[1] === 'on');
+          if (r.ok) {
+            try { applyFlagVisibility(document); } catch {}
+            return `✅ ${KNOWN[m[2]]} is now ${m[1] === 'on' ? 'ON' : 'OFF'}.`;
+          }
+          return `⚠ ${r.message || 'Could not switch that feature.'}`;
+        },
+      },
+    ],
+  });
+
+  /* ── capabilities ──────────────────────────────────────────────── */
+  registry.register({
+    id: 'cap', name: 'Capabilities', description: 'Run any unified capability by name.',
+    commands: [{
+      name: 'cap', usage: '/cap [name] [args…]', help: 'List or run capabilities: /cap qr hello',
+      run: async (args) => {
+        let token = '';
+        try {
+          token = (await (await fetch('/api/token', { cache: 'no-store' })).json()).token || '';
+        } catch { return '⚠ Server token unavailable — is serve.py running?'; }
+        async function act(action, params) {
+          const r = await fetch('/api/action', { method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token },
+            body: JSON.stringify({ action, params: params || {} }) });
+          return r.json();
+        }
+        const words = String(args || '').trim().split(/\s+/).filter(Boolean);
+        if (!words.length) {
+          let list;
+          try { list = await act('cap_list'); }
+          catch (e) { return `⚠ Capability list failed: ${e.message}`; }
+          if (!list || list.ok !== true) return `⚠ ${list?.message || 'cap_list failed'}`;
+          const lines = [`🧰 **${list.count} capabilities** — \`/cap <name> <args>\`:`];
+          for (const [name, c] of Object.entries(list.capabilities || {})) {
+            lines.push(`• \`${name}\`${c.online ? ' 🌐' : ''} — ${c.description}`);
+          }
+          return lines.join('\n');
+        }
+        const cap = words[0].toLowerCase();
+        const rest = words.slice(1);
+        const params = {};
+        const free = [];
+        for (const w of rest) {
+          const kv = /^([a-zA-Z_]+)=(.*)$/.exec(w);
+          if (kv) params[kv[1]] = kv[2];
+          else free.push(w);
+        }
+        const PRIMARY = { qr: 'text', weather: 'place', forecast: 'place', news: 'topic',
+          stocks: 'symbol', crypto: 'coin', forex: 'currency', sports: 'competition',
+          translate: 'text', joke: 'kind', fact: 'kind', entertain: 'kind', cocktail: 'query',
+          workout: 'level', recipe: 'query', nutrition: 'food', rps: 'move', guess: 'guess',
+          hangman: 'letter', wordle: 'word', trivia: 'answer', factor: 'n', base_convert: 'value',
+          random_password: 'length', files_list: 'path', files_find: 'name', files_read: 'path',
+          files_organize: 'folder', photo: 'device', app_list: 'query', image_info: 'path',
+          image_compress: 'path', image_convert: 'path', bmi: 'weight_kg', bmr: 'weight_kg' };
+        const text = free.join(' ');
+        if (text && (cap === 'translate' || cap === 'base_convert')) {
+          const m = /^(.*?)\s+to\s+(\S+)\s*$/.exec(text);
+          if (m) { params.text = params.value = undefined; params[cap === 'translate' ? 'text' : 'value'] = m[1];
+            params[cap === 'translate' ? 'target' : 'to'] = m[2]; }
+          else if (PRIMARY[cap]) params[PRIMARY[cap]] = text;
+        } else if (text && cap === 'random_number') {
+          const nums = text.match(/\d+/g) || [];
+          if (nums[0]) params.min = nums[0];
+          if (nums[1]) params.max = nums[1];
+        } else if (text && cap === 'images_to_pdf') {
+          params.paths = text.split(/\s+and\s+|,/).map(s => s.trim()).filter(Boolean);
+        } else if (text && PRIMARY[cap]) {
+          params[PRIMARY[cap]] = text;
+        }
+        for (const k of Object.keys(params)) if (params[k] === undefined) delete params[k];
+        let res;
+        try { res = await act('cap_run', { cap, params }); }
+        catch (e) { return `⚠ Capability failed: ${e.message}`; }
+        if (!res) return '⚠ No response from server.';
+        return res.ok ? (res.markdown || 'Done.') : `⚠ ${res.message || 'Capability failed.'}`;
+      },
     }],
   });
 }

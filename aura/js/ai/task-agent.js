@@ -40,6 +40,7 @@
 
 import { getProvider, PROVIDERS, ollama } from './providers.js';
 import { extractJson, GRID_COLS, GRID_ROWS, overlayGrid } from './screen-agent.js';
+import { buildChain, runWithMainFallback } from './failover.js';
 import { config } from '../core/config.js';
 import { bus, EV } from '../core/bus.js';
 
@@ -221,11 +222,18 @@ export class TaskAgent {
 
   _end(ok, message) {
     this.state = ok ? 'COMPLETED' : 'FAILED';
+    // Outcome broadcast: the proactive engine (and any UI) can now tell a
+    // finished task from a failed one. Previously only the silent return
+    // value carried this — nothing on the bus did.
+    bus.emit(EV.AGENT_STATE, {
+      state: ok ? 'succeeded' : 'failed',
+      taskId: this.taskId, steps: this.history.length, message,
+    });
     return { ok, taskId: this.taskId, steps: this.history.length, message, log: this.history };
   }
 
   /** Call multimodal or text LLM via authoritative provider routing. */
-  async _callModel({ sys, usr, images, task }) {
+  async _callModel({ sys, usr, images, task, trace = null }) {
     // 1. Resolve configured provider
     const provId = config.get('visionProvider') || config.get('provider') || this.ai?.resolvedProvider || 'auto';
     let p = provId !== 'auto' ? getProvider(provId) : null;
@@ -253,12 +261,44 @@ export class TaskAgent {
                 : (this.ai?.pickOllamaModel?.(task)?.name || ollama.installed?.[0]))
       : (config.get('visionModel') || config.get('model') || p.defaultModel);
 
-    let raw = '';
     const messages = [{ role: 'system', content: sys }, { role: 'user', content: usr }];
-    for await (const delta of p.stream({ messages, model, key, images, temperature: 0.1, maxTokens: 512 })) {
-      raw += delta;
-    }
-    return { ok: true, raw, provider: p.label, model };
+    // THE CONTAINER: the main pipeline (the selection resolved above — the
+    // user's model on the user's key) runs FIRST and LAST; the failover
+    // box only fills the middle, and only when a tier can actually run
+    // (no other keys + no local model → skipped instantly). An explicitly
+    // pinned local brain never spends cloud money behind the user's back.
+    const pinnedLocal = p.id === 'ollama';
+    const mainCall = async (signal) => {
+      let text = '';
+      for await (const d of p.stream({ messages, model, key, images,
+                                       temperature: 0.1, maxTokens: 512, signal })) text += d;
+      return text;
+    };
+    const validate = (text) => normaliseAction(extractJson(text)) !== null;
+    const chain = pinnedLocal
+      ? []
+      : buildChain({ provider: p.id, model, images: !!(images && images.length),
+                     includeTier1: false });
+    const res = await runWithMainFallback({
+      main: mainCall, chain,
+      call: (t, signal) => {
+        const tp = getProvider(t.provider) || p;
+        const tkey = tp.needsKey ? config.getKey(tp.id) : undefined;
+        return tp.stream({ messages, model: t.model, key: tkey, images,
+                           temperature: 0.1, maxTokens: 512, signal });
+      },
+      validate, trace, label: p.label,
+    });
+    if (!res.ok) throw new Error(res.message);
+    // A main-pipeline success returns exactly what the pre-box code did; a
+    // failover names who actually ran (honest `via`, same as chat); a final
+    // main retry says so (transient 503s clear — the user's key did it).
+    const ran = res.tier > 1 ? getProvider(res.provider) : p;
+    return { ok: true, raw: res.text, provider: ran?.label || res.provider || p.label,
+             model: res.tier > 1 ? res.model : model,
+             via: res.tier > 1 ? `tier-${res.tier} ${res.provider}:${res.model}`
+                  : (res.mainAttempt === 2 ? 'main retry (your key, second attempt)' : undefined),
+             tried: res.tried };
   }
 
   /** Ask the model for exactly ONE next action with fresh screen observation. */
@@ -312,7 +352,7 @@ export class TaskAgent {
     }
 
     try {
-      const callRes = await this._callModel({ sys, usr, images, task });
+      const callRes = await this._callModel({ sys, usr, images, task, trace });
       if (!callRes.ok) return { ok: false, message: 'Model call failed' };
 
       const parsed = extractJson(callRes.raw);
@@ -323,7 +363,15 @@ export class TaskAgent {
       }
       return { ok: true, action, narration: describeAction(action) + (action.why ? ` — ${action.why}` : '') };
     } catch (err) {
-      return { ok: false, message: `Planning error: ${err?.message || err}` };
+      const msg = err?.message || err;
+      // Retries already happened inside _callModel — say so, and reassure:
+      // completed steps are real and stand.
+      const stillLimited = rateLimitDelayMs(err) !== null;
+      const tail = stillLimited
+        ? '\n\nRate limit still in force after retries — wait a minute and run again.'
+          + (this.history.length ? ` Your ${this.history.length} completed step(s) stand.` : '')
+        : '';
+      return { ok: false, message: `Planning error: ${msg}${tail}` };
     }
   }
 
@@ -418,6 +466,50 @@ export class TaskAgent {
 /* ── helpers ────────────────────────────────────────────────────────── */
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+const RATE_LIMIT_RX = /\b429\b|rate.?limited|rate.?limit|quota|too many requests|retry in/i;
+
+/**
+ * How long to wait before retrying a failed model call — or null when the
+ * error is NOT a rate limit (auth failures, bad model names… those retry
+ * into the same wall, so they fail fast instead). Honours the provider's
+ * own "retry in Ns" hint when present, capped so a silly value can't park
+ * the agent for an hour. Pure.
+ */
+export function rateLimitDelayMs(err, { capMs = 60000, defaultMs = 15000 } = {}) {
+  const msg = String(err?.message ?? err ?? '');
+  if (!RATE_LIMIT_RX.test(msg)) return null;
+  const m = /retry in ([\d.]+)\s*s/i.exec(msg);
+  const hinted = m ? Math.ceil(parseFloat(m[1]) * 1000) : NaN;
+  const ms = Number.isFinite(hinted) && hinted > 0 ? hinted : defaultMs;
+  return Math.min(ms, capMs);
+}
+
+/**
+ * Collect a streamed reply, transparently riding out rate limits: 429-style
+ * errors wait out the provider's hint (or 15s) and retry; anything else
+ * throws immediately. `streamFn` must start a FRESH stream per call.
+ */
+export async function streamWithRateLimitRetry(streamFn, { trace = null, label = 'model',
+                                                 maxTries = 4, sleepFn = sleep } = {}) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxTries; attempt++) {
+    try {
+      let raw = '';
+      for await (const delta of streamFn()) raw += delta;
+      return { ok: true, raw };
+    } catch (err) {
+      lastErr = err;
+      const waitMs = rateLimitDelayMs(err);
+      if (waitMs === null || attempt === maxTries) break;
+      trace?.info('Rate limited',
+        `${label} asked for a breather — retrying in ${Math.round(waitMs / 1000)}s `
+        + `(${attempt}/${maxTries - 1})…`);
+      await sleepFn(waitMs);
+    }
+  }
+  throw lastErr;
+}
 
 /**
  * Agent action → registry command proposal.

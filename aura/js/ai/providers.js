@@ -245,8 +245,12 @@ export const anthropic = {
 
 export const gemini = {
   id: 'gemini', label: 'Google Gemini', needsKey: true,
-  defaultModel: 'gemini-2.0-flash',
-  models: ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash', 'gemini-1.5-pro'],
+  // Newest-first; 1.5/2.0 IDs are retired by Google (they 404 now). The
+  // DEFAULT stays 2.5-flash on purpose: the 3.x workhorses are faster to
+  // overload, and the default should be the calm one.
+  defaultModel: 'gemini-2.5-flash',
+  models: ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3-flash',
+           'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.1-pro'],
   docs: 'https://aistudio.google.com/apikey',
   async *stream({ messages, model, key, signal, temperature = 0.7, maxTokens = 1024, images = [] }) {
     const m = model || this.defaultModel;
@@ -276,7 +280,12 @@ export const gemini = {
       body: JSON.stringify({
         contents,
         systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-        generationConfig: { temperature, maxOutputTokens: maxTokens },
+        // thinkingBudget 0 — Gemini 2.5 counts thinking tokens INSIDE
+        // maxOutputTokens, which truncated long deck-outline JSON
+        // mid-stream ("JSON was TRUNCATED"). Outlines are mechanical; give
+        // the whole budget to actual output.
+        generationConfig: { temperature, maxOutputTokens: maxTokens,
+                           thinkingConfig: { thinkingBudget: 0 } },
       }),
     });
     await ensureOk(res, 'Gemini');
@@ -490,7 +499,7 @@ export const ollama = {
    *   `data:image/...;base64,` prefix is stripped automatically — Ollama
    *   wants the raw base64.
    */
-  async *stream({ messages, model, signal, temperature = 0.7, baseUrlOverride, images }) {
+  async *stream({ messages, model, signal, temperature = 0.7, maxTokens = 2048, baseUrlOverride, images }) {
     const viaProxy = await this._proxyUp();
 
     // Verify the model against the REAL installed list before sending it.
@@ -541,7 +550,15 @@ export const ollama = {
       res = await fetch(url, {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: chosen, messages: payloadMessages, stream: true, options: { temperature } }),
+        body: JSON.stringify({
+          model: chosen, messages: payloadMessages, stream: true,
+          // num_predict MUST be explicit. Ollama's default output cap is much
+          // smaller than a full deck JSON (8–12 slides with notes), so the
+          // response was chopped mid-brace and extractJson() reported a
+          // meaningless parse failure. With an explicit cap the stream is
+          // bounded by what the caller actually needs.
+          options: { temperature, num_predict: maxTokens },
+        }),
       });
     } catch (e) {
       if (e.name === 'AbortError') throw e;
@@ -688,6 +705,64 @@ export async function listVisionModels(providerId, { key, baseUrl } = {}) {
     } catch { return p.models; }
   }
   return p.models || [];
+}
+
+/* ── fastest keyed vision auto-pick ─────────────────────────────────── */
+
+/**
+ * Vision-capable default per cloud provider. This exists because
+ * `defaultModel` is sometimes text-only (Groq's and OpenRouter's are),
+ * which used to send screenshots to models that cannot see.
+ */
+export const VISION_DEFAULTS = {
+  gemini: 'gemini-2.5-flash',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-haiku-20241022',
+  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
+  // 2.0-era IDs are retired; Claude Sonnet is vision-capable, stable, and
+  // the user's chosen grid fallback.
+  openrouter: 'anthropic/claude-3.5-sonnet',
+};
+
+/** Static latency hints (lower = faster), used until real bench data exists. */
+const VISION_SPEED_HINTS = [
+  [/flash-lite|ministral|haiku/i, 0],
+  [/flash|gpt-4o-mini|scout/i, 1],
+  [/maverick|sonnet|gpt-4o(?!-mini)|o3|o4/i, 2],
+  [/\bpro\b|opus|\bo1\b/i, 3],
+];
+const VISION_PROVIDER_ORDER = ['gemini', 'openai', 'groq', 'anthropic', 'openrouter'];
+
+function visionHintRank(model) {
+  const m = String(model || '');
+  for (const [rx, r] of VISION_SPEED_HINTS) if (rx.test(m)) return r;
+  return 4;
+}
+
+function visionProviderRank(id) {
+  const i = VISION_PROVIDER_ORDER.indexOf(id);
+  return i === -1 ? 99 : i;
+}
+
+/**
+ * Sort `{provider, model}` candidates fastest-first. Measured bench ms
+ * (`{'provider:model': ms}`, persisted in config `visionBench`) always wins;
+ * unmeasured candidates fall back to static speed hints, then provider
+ * order, then name. Pure — the caller decides who is keyed/eligible.
+ * @param {Array<{provider:string, model:string}>} cands
+ * @param {Record<string, number>} [bench]
+ * @returns {Array<{provider:string, model:string}>}
+ */
+export function rankVisionCandidates(cands, bench = {}) {
+  const msOf = (c) => {
+    const v = bench?.[`${c.provider}:${c.model}`];
+    return typeof v === 'number' && v >= 0 ? v : Infinity;
+  };
+  return (cands || []).slice().sort((a, b) =>
+    (msOf(a) - msOf(b)) ||
+    (visionHintRank(a.model) - visionHintRank(b.model)) ||
+    (visionProviderRank(a.provider) - visionProviderRank(b.provider)) ||
+    String(a.model).localeCompare(String(b.model)));
 }
 
 export default PROVIDERS;

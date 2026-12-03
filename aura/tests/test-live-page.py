@@ -72,7 +72,7 @@ async def main():
                          ("automation","/automation"),("trace","trace")]:
             ok(f"{label} has a UI control", ctrls[k] is True, str(ctrls[k]))
         ok("marker colour picker", ctrls["colors"] == 6, str(ctrls["colors"]))
-        ok("grid map is 12x8", ctrls["grid"] == 96, str(ctrls["grid"]))
+        ok("grid map is 16x10", ctrls["grid"] == 160, str(ctrls["grid"]))
 
         print("\n\033[36m▸ NAVIGATION\033[0m")
         for view in ["ask","find","act","desktop","trace","settings","live"]:

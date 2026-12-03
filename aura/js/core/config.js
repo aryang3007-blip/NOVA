@@ -69,9 +69,12 @@ const DEFAULTS = {
   sttContinuous: true,
   wakeWordEnabled: false,
   wakeWord: 'aura, hey aura, nova, hey nova, jarvis, computer',
+  wakeWords: ['aura', 'hey aura', 'nova', 'hey nova', 'jarvis', 'hey jarvis', 'computer', 'assistant'],
   autoSendOnFinal: true,
   commanderGreeting: 'Yes, Commander?',
   commanderGreetingTone: 'questioning',
+  commanderFollowup: true,       // one command after a wake command without re-waking
+  verifyDesktopActions: true,    // confirm launches on screen before narrating success
 
   // ── Porcupine wake-word engine ────────────────────────────────────────
   // Get a free access key at https://console.picovoice.ai/
@@ -84,6 +87,17 @@ const DEFAULTS = {
   wakeWordModelUrl: '',
   // 'automatic' = always listen after TTS ends  |  'push-to-talk' = manual
   voiceActivation: 'push-to-talk',
+
+  // ── Proactive assistant ─────────────────────────────────────────────
+  // Event-driven nudges (never silent actions): long tasks finishing,
+  // failures worth retrying, connectivity changes, low battery. Each rule
+  // fires a toast; voice asks are spoken only when voice output is on.
+  proactiveEnabled: true,
+  proactiveVoice: true,
+  proactiveRules: { longTask: true, taskFailed: true, backOnline: true, lowBattery: true },
+  proactiveLongTaskSec: 60,     // "long" = agent ran longer than this
+  proactiveBatteryPct: 20,      // low-battery threshold
+  proactiveCooldownSec: 300,    // per-rule quiet period after firing
 
   // ── Vision ────────────────────────────────────────────────────────────
   cameraFacing: 'user',

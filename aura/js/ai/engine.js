@@ -16,7 +16,7 @@ import { bus, EV } from '../core/bus.js';
 import { state } from '../core/state.js';
 import { config } from '../core/config.js';
 import { Memory } from './memory.js';
-import { getProvider, PROVIDERS, ollama } from './providers.js';
+import { getProvider, PROVIDERS, ollama, VISION_DEFAULTS, rankVisionCandidates } from './providers.js';
 import { localRespond, chunkText } from './local-core.js';
 import { liveData } from '../realtime/live-data.js';
 import { extractActions, describeResult } from './action-parser.js';
@@ -25,6 +25,7 @@ import * as docAgent from './doc-agent.js';
 import * as router from './router.js';
 import { buildContextPacket } from './context-packet.js';
 import { looksActionable, semanticToolSelect, verifyAndNarrate } from './semantic-tools.js';
+import { shouldVerify, appMatchesTitle, verificationNote } from './verify-loop.js';
 import { ModelRegistry, TASK } from './model-registry.js';
 import { extractToolCalls, normalizeToolCall, validateToolCall, toToolResult,
          buildToolManifest, toolProtocolPrompt, TOOLS } from './tools.js';
@@ -293,6 +294,9 @@ export class AIEngine {
       try {
         this.memoryManager.conversation.addUser(input);
         this._memoryContext = await this.memoryManager.buildContext(input);
+        // "I remember…" hook: only prefs this message demonstrably uses.
+        const hits = this.memoryManager.preferences?.relevant?.(input) || [];
+        if (hits.length) bus.emit('memory:recalled', { hits });
       } catch (e) { console.warn('[memory] context build failed', e); }
     }
 
@@ -329,6 +333,32 @@ export class AIEngine {
     if (decision.route === ROUTE.GUIDE) {
       await this._streamLocalText(decision.payload.guide.text, { emotion: 'confident' });
       return;
+    }
+
+    // 3D model creation: libraries first, then AI build, then local sketch.
+    if (decision.route === ROUTE.MODEL3D) {
+      const handled = await this._runModel3D(decision.payload);
+      if (handled) return;
+    }
+
+    // Generic play-a-game: installed games, quick access, store link.
+    if (decision.route === ROUTE.GAMEPLAY) {
+      const handled = await this._runGameplay();
+      if (handled) return;
+    }
+
+    // Unified capability registry: one dispatcher, markdown replies.
+    if (decision.route === ROUTE.CAPABILITY) {
+      const handled = await this._runCapability(decision.payload);
+      if (handled) return;
+    }
+
+    // Deterministic document creation: the router already parsed kind/topic/
+    // slides/audience/details — run the SAME docgen executor the semantic
+    // path uses, so the result is identical, minus the LLM's mood.
+    if (decision.route === ROUTE.DOC) {
+      const handled = await this._runDoc(decision.payload, input);
+      if (handled) return;
     }
 
     if (decision.route === ROUTE.TOOL && this.desktop?.initialized) {
@@ -398,11 +428,28 @@ export class AIEngine {
       }, input);
     } else if (sel.call.service || sel.call.tool === 'device_action') {
       res = await this._runNovaService(sel.call, input);
+      try {
+        await this.memoryManager?.episodic?.record(
+          `${sel.call.tool || sel.call.service}: ${String(res?.message || res?.summary || '').slice(0, 140)}`,
+          { why: `nova service "semantic" → ${res?.success !== false ? 'completed' : 'failed'}`,
+            source: `${sel.call.service || 'nova-service'}` });
+      } catch { /* observability must never break the action */ }
     } else {
       res = await this.executeToolCall(sel.call, 'semantic');
     }
 
-    const narr = verifyAndNarrate(sel.call.tool, res);
+    let narr = verifyAndNarrate(sel.call.tool, res);
+    if (narr.ok) {
+      // VERIFY LOOP on the semantic path too — "open YouTube" must be
+      // verified before we claim it worked.
+      try {
+        const v = await this._verifyOpenAction({
+          action: sel.call.tool,
+          target: sel.call.parameters?.application || sel.call.parameters?.url || '',
+        });
+        if (v) narr = { ...narr, text: `${narr.text}\n${verificationNote(v)}` };
+      } catch { /* verification never blocks the reply */ }
+    }
 
     // Global task log: every agent action becomes an episode with its
     // outcome, viewable via /api/db/memory/episodes and the dev trace.
@@ -428,6 +475,12 @@ export class AIEngine {
     switch (call.service || call.tool) {
 
       case 'docgen': {
+        // Master Controls: docgen is an explicitly hideable pipeline. The
+        // turn stays honest instead of pretending the file was made.
+        const { isOn } = await import('./../features/controls.js');
+        if (!(await isOn('pipe.docgen'))) {
+          return { success: false, message: 'Document generation is turned off in Master Controls.' };
+        }
         const A = this.actions;
         if (!A?.available) {
           return { success: false, message: 'The desktop bridge is off — restart with `--allow-actions` and I can create the file.' };
@@ -438,18 +491,41 @@ export class AIEngine {
         if (!caps?.[kind]) {
           return { success: false, message: `${kind} generation needs its Python library (${caps?.install?.[kind] || 'see requirements.txt'}).` };
         }
+        // "create ppt on X with: history + timeline" → details reach the model,
+        // and any image path/URL in the request gets embedded on image slides.
+        let details = String(p.details || '');
+        const srcText = `${details} ${rawInput}`;
+        if (!details) {
+          const d = docAgent.detectDocRequest(String(rawInput || ''));
+          details = d?.details || '';
+        }
+        const imageSources = Array.isArray(p.images) && p.images.length
+          ? p.images.slice(0, 3).map(String)
+          : docAgent.extractImageSources(srcText);
         const o = await docAgent.outline({
           kind, topic: String(p.topic || rawInput), engine: this,
           slides: Number(p.slides) || 0, audience: String(p.audience || ''),
-          research: (t) => this._researchDigest(t),
+          details, imageSources, research: (t) => this._researchDigest(t),
         });
         if (!o.ok) return { success: false, message: o.message || 'Outline failed.' };
-        const r = await A.docBuild(kind, o.spec, config.get('docFolder') || undefined);
+        // options (theme/transition/animation/images) flow through the same
+        // canonical docBuild — terminal flags, tests and feature apps agree.
+        const r = await A.docBuild(kind, o.spec, config.get('docFolder') || undefined,
+                                   p.options || undefined);
         if (!r?.ok) return { success: false, message: r?.message || 'Could not build the file.' };
         const extras = [];
-        if (o.source === 'offline-template') extras.push('built from the offline template — no model was available');
+        if (o.source === 'offline-template') {
+          extras.push('built from the offline template — no model was available');
+        } else {
+          // HONEST FOOTER: say which provider+model actually wrote the deck,
+          // and mark fallbacks as fallbacks.
+          extras.push(`outlined by ${o.source}${o.model ? ` (${o.model})` : ''}`
+                      + (o.source.startsWith('fallback:') ? ' — your selected backend was unusable, so this one ran instead' : ''));
+        }
         if (o.researched) extras.push('grounded in live web research');
         if (o.deckReport && !o.deckReport.ok && o.deckReport.repaired) extras.push('weak slides were auto-repaired');
+        if ((o.imagesPlaced || 0) > 0 && r.embedded_images > 0) extras.push(`${r.embedded_images} image(s) embedded on image slides`);
+        if (r.failed_images?.length) extras.push(`could not embed: ${r.failed_images.slice(0, 2).join('; ')}`);
         if (r.validation && !r.validation.ok) extras.push(`validation notes: ${r.validation.issues.slice(0, 2).join('; ')}`);
         return { success: true,
                  message: `Created ${docAgent.describeSpec(kind, o.spec)} → \`${r.path}\``
@@ -457,9 +533,19 @@ export class AIEngine {
       }
 
       case 'research': {
-        const digest = await this._researchDigest(String(p.topic || rawInput));
+        const { isOn } = await import('./../features/controls.js');
+        if (!(await isOn('pipe.websearch'))) {
+          return { success: false, message: 'Web research is turned off in Master Controls.' };
+        }
+        const digest = await this._researchDigest(String(p.topic || rawInput),
+                                                  { depth: p.depth, results: p.results });
         if (!digest) {
           return { success: false, message: 'Web research is unavailable (needs the bridge with `--allow-actions` and ddgs/trafilatura installed).' };
+        }
+        // No-summary mode: the raw digest is the honest answer (feature UI
+        // checkbox "Summarize" flows straight through this flag).
+        if (p.summarize === false) {
+          return { success: true, message: digest.slice(0, 1800) };
         }
         // Summarise through the configured model — a second honest step, so
         // the spoken answer is synthesis, not a raw link dump.
@@ -521,11 +607,16 @@ export class AIEngine {
   }
 
   /** Web research through the bridge; returns a digest string or null. */
-  async _researchDigest(topic) {
+  async _researchDigest(topic, opts = {}) {
     try {
       const A = this.actions;
       if (!A?.available) return null;
-      const r = await A.run('web_research', { query: String(topic), depth: 'adaptive', maxResults: 5, readCount: 3 });
+      const r = await A.run('web_research', {
+        query: String(topic),
+        depth: opts.depth || 'adaptive',
+        maxResults: Number(opts.results) || 5,
+        readCount: 3,
+      });
       return (r?.ok && r?.context) ? String(r.context).slice(0, 2200) : null;
     } catch { return null; }
   }
@@ -596,7 +687,19 @@ export class AIEngine {
         case 'memory_store': {
           if (!this.memoryManager) return { success: false, tool: spec.name, message: 'Memory manager unavailable.', error: 'not_available' };
           await this.memoryManager.preferences.set(p.key, p.value, { source: 'ai', confidence: 0.9 });
+          bus.emit('memory:stored', { key: p.key, value: p.value, confidence: 0.9 });
           return { success: true, tool: spec.name, message: `Remembered ${p.key}: ${p.value}` };
+        }
+        case 'capability': {
+          const A = (typeof window !== 'undefined') ? window.localActions : null;
+          if (!A?.available) return { success: false, tool: spec.name,
+            message: A?.disabledReason || 'Capabilities need the local server (python3 serve.py --allow-actions).',
+            error: 'not_available' };
+          const r = await A.run('cap_run', { cap: p.capability, params: p.args || {} });
+          if (!r) return { success: false, tool: spec.name, message: 'Capability bridge unreachable.', error: 'execution_failed' };
+          return { success: r.ok === true, tool: spec.name,
+                   message: r.ok ? (r.markdown || 'Done.') : (r.message || 'Capability failed.'),
+                   error: r.ok ? undefined : (r.code || 'execution_failed') };
         }
         default:
           return { success: false, tool: spec.name, message: `Unknown service "${spec.service}".`, error: 'not_available' };
@@ -604,6 +707,25 @@ export class AIEngine {
     } catch (e) {
       return { success: false, tool: spec.name, message: e.message, error: 'execution_failed' };
     }
+  }
+
+  /**
+   * Public feature-service entry — the SAME executor the semantic router,
+   * the feature popups and (through the bridge) the terminal use. The
+   * feature UI calls this; it never re-implements a service.
+   * @param {string} service  docgen | research | screen | device_action | tasks
+   * @param {object} params
+   */
+  async runService(service, params = {}) {
+    const r = await this._runNovaService({ service, parameters: params || {} },
+                                         params?.topic || params?.query || '');
+    try {
+      await this.memoryManager?.episodic?.record(
+        `${service}: ${String(r?.message || r?.summary || '').slice(0, 140)}`,
+        { why: `feature app "${service}" → ${r?.success !== false ? 'completed' : 'failed'}`,
+          source: service });
+    } catch { /* observability never blocks a feature */ }
+    return r;
   }
 
   /**
@@ -645,7 +767,21 @@ export class AIEngine {
     if (!result.success && result.error === 'permission_denied' && result.permissionLabel) {
       body += `\n\n_Enable **${result.permissionLabel}** in Settings → Desktop → Permissions._`;
     }
+    // VERIFY LOOP — same honesty rule on the tool path.
+    let verification = null;
+    if (result.success) {
+      const spec = TOOLS[call.tool];
+      const verifyRequest = {
+        action: spec?.action || call.tool,
+        target: spec?.map ? (spec.map(call.parameters || {})?.target || '')
+                          : (call.parameters?.application || call.parameters?.url || ''),
+      };
+      try { verification = await this._verifyOpenAction(verifyRequest); }
+      catch { verification = null; }
+      if (verification) body += `\n\n_${verificationNote(verification)}_`;
+    }
     bus.emit('desktop:action-reported', { request: call, result: { ...result, ok: result.success } });
+    bus.emit('desktop:action-verified', { request: call, verification });
     await this._streamLocalText(body, {
       emotion: result.success ? 'confident' : 'confused',
       speakText: result.success
@@ -658,6 +794,166 @@ export class AIEngine {
    * Route a structured action through the Action Manager and report back.
    * @returns {Promise<boolean>} handled?
    */
+  /** Answer 'i wanna play a game' with real options: installed games
+   *  detected on this machine, pinned Quick-access web games, and the
+   *  OS store search for more. Never invents titles. */
+  /** Execute one capability via the bridge and stream its markdown.
+   *  Remembers the latest organize preview token so "yes, organize it"
+   *  confirms without the user copying anything. */
+  async _runCapability(payload = {}) {
+    const cap = String(payload?.cap || '').trim();
+    if (!cap) return false;
+    try {
+      const A = window.localActions;
+      if (!A?.capRun) {
+        await this._streamLocalText(
+          '\u26A0 Capabilities are not available in this client.', { emotion: 'confused' });
+        return true;
+      }
+      const params = { ...(payload.params || {}) };
+      if (params.token === '__LAST__') {
+        const last = this._lastOrganize || null;
+        if (!last || (Date.now() - last.at) > 10 * 60 * 1000) {
+          await this._streamLocalText(
+            'That preview expired — say “organize …” again and I\u2019ll show a fresh plan.', { emotion: 'confused' });
+          return true;
+        }
+        params.token = last.token;
+        params.folder = params.folder || last.folder;
+      }
+      const res = await A.capRun(cap, params);
+      if (res && res.ok === true) {
+        if (cap === 'files_organize' && res.data && res.data.cap_token) {
+          this._lastOrganize = { token: res.data.cap_token,
+            folder: params.folder || 'Downloads', at: Date.now() };
+        }
+        await this._streamLocalText(res.markdown || 'Done.', { emotion: 'confident' });
+      } else {
+        await this._streamLocalText(
+          `\u26A0 ${res?.message || 'Capability failed.'}`, { emotion: 'confused' });
+      }
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 Capability failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
+  /**
+   * Deterministic DOC route executor (the PPT moodiness fix). Builds the
+   * same generate_document service call the semantic path would, then runs
+   * it through the same executor + narration — so "make a ppt on X" behaves
+   * identically on every turn instead of depending on tool-selection luck.
+   * @returns {Promise<boolean>} handled?
+   */
+  async _runDoc(payload = {}, input = '') {
+    const req = payload?.doc;
+    if (!req?.kind || !req?.topic) return false;
+    const call = {
+      type: 'tool_call', tool: 'generate_document', service: 'docgen',
+      parameters: {
+        kind: req.kind, topic: req.topic,
+        ...(req.slides ? { slides: req.slides } : {}),
+        ...(req.audience ? { audience: req.audience } : {}),
+        ...(req.details ? { details: req.details } : {}),
+      },
+    };
+    bus.emit('ai:semantic-action', { input, call, provider: 'router', model: 'deterministic-doc' });
+    let res;
+    try {
+      res = await this._runNovaService(call, input);
+    } catch (e) {
+      res = { success: false, message: e?.message || 'Document generation failed.' };
+    }
+    try {
+      await this.memoryManager?.episodic?.record(
+        `generate_document: ${String(res?.message || '').slice(0, 140)}`,
+        { why: `deterministic doc route → ${res?.success !== false ? 'completed' : 'failed'}`,
+          source: 'docgen' });
+    } catch { /* observability must never break the action */ }
+    const narr = verifyAndNarrate(call.tool, res);
+    await this._streamLocalText(narr.text, { emotion: narr.ok ? 'confident' : 'confused' });
+    return true;
+  }
+
+  async _runGameplay() {
+    try {
+      const A = window.localActions;
+      if (!A?.appGames) {
+        await this._streamLocalText(
+          '\u26A0 Game lookup is not available in this client.',
+          { emotion: 'confused' });
+        return true;
+      }
+      const res = await A.appGames();
+      if (!res || res.ok !== true) {
+        await this._streamLocalText(
+          `\u26A0 Could not scan installed apps: ${res?.message || 'unknown error'}`,
+          { emotion: 'confused' });
+        return true;
+      }
+      let pinned = [];
+      try {
+        const gl = await A.gameList();
+        if (gl && gl.ok === true) pinned = (gl.games || []).filter(g => g.pinned);
+      } catch {}
+      const found = res.games || [];
+      const lines = [];
+      if (found.length) {
+        lines.push('\U0001F3AE **Installed games** — say `/open <name>` to launch:');
+        found.slice(0, 12).forEach(g => lines.push(`\u2022 **${g.name}** — \`/open ${g.name}\``));
+        if (found.length > 12) lines.push(`\u2022 \u2026and ${found.length - 12} more.`);
+      } else {
+        lines.push('I could not spot installed games (I look for names like Roblox, Steam, Minecraft).');
+      }
+      if (pinned.length) {
+        lines.push('', '\U0001F4CC **Your Quick-access web games**:');
+        pinned.forEach(g => lines.push(`\u2022 [${g.title}](${g.playUrl})`));
+      }
+      const store = String(res.store_search || '').replace('{q}', 'games');
+      lines.push('', `More in the store: [search \u201cgames\u201d](${store})`);
+      await this._streamLocalText(lines.join('\n'), { emotion: 'confident' });
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 Game lookup failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
+  /** Build a 3D model from a MODEL3D routing decision. Always announces
+   *  itself first (builds can take minutes), then reports the real result. */
+  async _runModel3D(payload = {}) {
+    const query = String(payload?.query || '').trim();
+    if (!query) return false;
+    try {
+      await this._streamLocalText(
+        `🧊 Building a 3D model of **${query}** \u2014 checking libraries first (fresh builds can take a minute)\u2026`,
+        { emotion: 'focused' });
+      const A = window.localActions;
+      if (!A?.model3dCreate) {
+        await this._streamLocalText(
+          '\u26A0 3D Models is not available in this client. Open **/models** in a full AURA session.',
+          { emotion: 'confused' });
+        return true;
+      }
+      const res = await A.model3dCreate(query);
+      if (!res || res.ok !== true) {
+        await this._streamLocalText(
+          `\u26A0 Could not build that model: ${res?.message || 'unknown error'}`,
+          { emotion: 'confused' });
+        return true;
+      }
+      const m = res.model;
+      await this._streamLocalText(
+        `\u2705 Built **${m.name}** via *${m.provider}* (${m.source}).\n\n\U0001F9CA [Open in 3D viewer](${m.viewerUrl})`,
+        { emotion: 'confident' });
+      return true;
+    } catch (e) {
+      await this._streamLocalText(`\u26A0 3D build failed: ${e.message}`, { emotion: 'confused' });
+      return true;
+    }
+  }
+
   async _runDesktopAction(request, source = 'ai') {
     const result = await this.desktop.execute(request, { source });
 
@@ -677,12 +973,80 @@ export class AIEngine {
     }
     if (result.suggestions?.length) body += `\n\nDid you mean: ${result.suggestions.join(', ')}?`;
 
+    // VERIFY LOOP (§9): a real launch gets one honest on-screen check before
+    // we narrate success. Never blocks the reply, never claims what we did
+    // not observe.
+    let verification = null;
+    if (result.ok) {
+      try { verification = await this._verifyOpenAction(request); }
+      catch { verification = null; }
+      if (verification) body += `\n\n_${verificationNote(verification)}_`;
+    }
+
     bus.emit('desktop:action-reported', { request, result });
+    bus.emit('desktop:action-verified', { request, verification });
     await this._streamLocalText(body, {
       emotion: result.ok ? 'confident' : 'confused',
-      speakText: spoken,
+      speakText: result.ok && verification?.verified ? `${spoken} Verified.` : spoken,
     });
     return true;
+  }
+
+  /**
+   * One verification pass for a launch request: bridge foreground-window
+   * title first, then (if a screen share is live and the title did not
+   * match) a single screen re-read. Two title attempts because apps take a
+   * moment to come to the foreground.
+   *
+   * @returns {Promise<{verified:boolean, app:string, method?:string,
+   *           title?:string, reason?:string}|null>} null = nothing to verify
+   */
+  async _verifyOpenAction(request) {
+    const target = String(request?.target
+      || request?.params?.app || request?.params?.application
+      || request?.params?.url || '').trim();
+    if (!shouldVerify({
+      enabled: config.get('verifyDesktopActions') !== false,
+      ok: true, simulated: false, target, action: request?.action,
+    })) return null;
+
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    // 1) foreground window title (bridge) — 2 tries for slow launches.
+    let win = null;
+    for (let i = 0; i < 2; i++) {
+      await sleep(i ? 900 : 450);
+      try { win = await this.actions?.activeWindow?.(); } catch { win = null; }
+      if (win?.ok && win.title) break;
+    }
+    if (win?.ok && win.title && appMatchesTitle(target, win.title)) {
+      return { verified: true, method: 'window', app: target, title: win.title };
+    }
+
+    // 2) screen re-read — only when a share is actually live.
+    if (this.screenAgent?.screen?.active) {
+      try {
+        const frame = this.screenAgent.screen.grab?.();
+        if (frame) {
+          const ocr = await this.screenAgent.transcribe(frame);
+          if (ocr?.ok) {
+            if (appMatchesTitle(target, ocr.text || '')) {
+              return { verified: true, method: 'screen', app: target };
+            }
+            return { verified: false, method: 'screen', app: target,
+              reason: 'the screen re-read does not show it — it may still be opening' };
+          }
+          return { verified: false, method: 'screen', app: target,
+            reason: `screen re-read failed: ${ocr.message || 'unknown error'}` };
+        }
+      } catch (e) {
+        return { verified: false, method: 'screen', app: target,
+          reason: `screen re-read errored: ${e?.message || e}` };
+      }
+    }
+    return { verified: false,
+             method: win ? 'window' : 'none', app: target,
+             reason: win ? 'the foreground window title does not match — it may still be opening'
+                         : 'no window service on the action bridge' };
   }
 
   /** Yes/no reply to a pending TOOL confirmation. */
@@ -917,27 +1281,18 @@ export class AIEngine {
       const p = getProvider(vProviderPref);
       if (p && config.getKey(vProviderPref)) {
         targetProvider = vProviderPref;
-        targetModel = vModelPref || p.defaultModel;
+        targetModel = vModelPref || VISION_DEFAULTS[vProviderPref] || p.defaultModel;
       }
     } else if (vProviderPref === 'auto') {
-      // If current provider is cloud and has key, use it
-      const curP = this.resolvedProvider;
-      if (curP && curP !== 'ollama' && curP !== 'local' && config.getKey(curP)) {
-        targetProvider = curP;
-        targetModel = vModelPref || this.resolvedModel || getProvider(curP)?.defaultModel;
-      }
-      // Chat is running locally but another provider HAS a key — use that.
-      // (Otherwise a screenshot went to a local model even though the user
-      // configured cloud vision, which read as "not sending screenshots to
-      // the API model".)
-      if (!targetProvider) {
-        for (const id of ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']) {
-          if (!config.getKey(id)) continue;
-          targetProvider = id;
-          targetModel = vModelPref || getProvider(id)?.defaultModel;
-          break;
-        }
-      }
+      // Auto = fastest keyed cloud vision (measured bench ms, else static
+      // speed hints). The pinned model is NOT reused here: it belongs to
+      // whatever provider was pinned when it was chosen.
+      const cands = ['gemini', 'openrouter', 'openai', 'groq', 'anthropic']
+        .filter((id) => config.getKey(id))
+        .map((id) => ({ provider: id, model: VISION_DEFAULTS[id] || getProvider(id)?.defaultModel }))
+        .filter((c) => c.model);
+      const win = rankVisionCandidates(cands, config.get('visionBench') || {})[0];
+      if (win) { targetProvider = win.provider; targetModel = win.model; }
     }
 
     if (targetProvider) {

@@ -10,12 +10,16 @@
 import { bus, EV } from './core/bus.js';
 import { state } from './core/state.js';
 import { config } from './core/config.js';
+import { readBootFlag, writeBootFlag, shouldFastBoot, safeSession, selectHistoryTail } from './boot-flag.js';
+import { persistenceClient } from './core/persistence-client.js';
 import { plugins } from './core/plugins.js';
 import { AIEngine } from './ai/engine.js';
 import { SpeechInput, SpeechOutput, stripMarkdownForSpeech } from './voice/speech.js';
 import { WakeWordEngine } from './voice/wake-word-engine.js';
+import { ProactiveEngine } from './proactive/engine.js';
 import { VisionModule } from './vision/vision.js';
 import { GESTURES } from './vision/gesture-classifier.js';
+import { applyFlagVisibility, label as flagLabel, renderControlsChip } from './features/controls.js';
 import { Avatar3D } from './avatar/avatar3d.js';
 import { AvatarManager } from './avatar/avatar-manager.js';
 import { OUTFITS, PALETTES, ACCESSORIES, HAIRSTYLES, HAIR_COLORS, BODY_PRESETS } from './avatar/outfits.js';
@@ -38,6 +42,7 @@ import { providerList, PROVIDERS } from './ai/providers.js';
 import { localActions } from './actions/local-actions.js';
 import { SetupWizard } from './ui/setup.js';
 import { CommandPalette } from './ui/command-palette.js';
+import { initResizers } from './ui/resizers.js';
 import { registerScreenPlugin } from './plugins/screen.js';
 import { screenShare } from './vision/screen-share.js';
 import { RuntimeCore } from './runtime/runtime-core.js';
@@ -46,6 +51,11 @@ import { worldModel } from './runtime/world-model.js';
 import { PrivacyGuard } from './vision/privacy-guard.js';
 import { Trace } from './core/trace.js';
 import { ScreenCursor } from './vision/screen-cursor.js';
+import { FOLLOWUP_WINDOW_MS, REARM_DELAY_MS, shouldRearmCommander, followupOpen } from './voice/commander.js';
+import { openFeature } from './features/launcher.js';
+import { parseFeatureIntent } from './features/intent.js';
+import { parseDeviceVoiceIntent } from './ai/device-router.js';
+import { interpretSpokenCommand, parseLiveNav, parsePageNav, parseChoice, parseFlagVoice } from './voice/command-interpreter.js';
 import { InteractionManager, DWELL_EV } from './vision/interaction-manager.js';
 import { TraceView } from './ui/trace-view.js';
 
@@ -91,6 +101,7 @@ class AuraApp {
     this.vision = new VisionModule();
     this.voice = { input: new SpeechInput(), output: new SpeechOutput() };
     this.wakeEngine = new WakeWordEngine();
+    this.proactive = new ProactiveEngine({ bus, EV, config });
     this.ai = new AIEngine({ plugins });
     this.actions = localActions;
     /** @type {any} */ (this.ai).actions = localActions;
@@ -122,6 +133,21 @@ class AuraApp {
   /* ══════════════════ BOOT ══════════════════ */
 
   async boot() {
+    // Boot-once: a return visit in this tab session — or the Developer Fast
+    // Boot toggle — skips the theater. Modules still initialise (every page
+    // load is a fresh JS context), but there are no staged delays, no
+    // checklist animation and no click-to-enter gate. The launch .catch()
+    // unhides the overlay if boot actually fails, so the failure surface
+    // never goes blind.
+    this.fastBoot = shouldFastBoot({
+      sessionBooted: readBootFlag(safeSession()),
+      devSkipBoot: !!config.get('devSkipBoot'),
+    });
+    if (this.fastBoot) {
+      document.documentElement.classList.remove('aura-fastboot');
+      $('boot').style.display = 'none';
+      $('app').hidden = false;
+    }
     this.log('AURA kernel starting…', 'info');
     this.applyTheme(config.get('theme'));
     this.applyReduceMotion(config.get('reduceMotion'));
@@ -331,9 +357,32 @@ class AuraApp {
     this.log(`Metrics: ${this.metrics.sourceLabel}`, mSrc.source === 'host' ? 'ok' : 'warn');
     await this.tick();
 
+    // ── SQLite wake phrases sync
+    try {
+      const { persistenceClient } = await import('./core/persistence-client.js');
+      const phrases = await persistenceClient.getWakePhrases();
+      if (phrases && phrases.length) {
+        state.set({ wakePhrases: phrases });
+        const enabled = phrases.filter(p => p.enabled !== false).map(p => p.phrase || p.name);
+        if (enabled.length) {
+          const cur = config.get('wakeWords') || [];
+          const combined = Array.from(new Set([...cur, ...enabled]));
+          config.set('wakeWords', combined);
+          config.set('wakeWord', combined.join(', '));
+        }
+      }
+    } catch {}
+
     this.buildUI();
     this.wireEvents();
     this.wireDOM();
+
+    // ── layout drag-resizers (dock / panels / composer). Returns null when
+    // the DOM shape is unexpected or we're below the mobile threshold.
+    this._resizerDispose = initResizers();
+    this.log(this._resizerDispose ? 'Layout resizers: active (drag edges, dbl-click to reset)'
+                                  : 'Layout resizers: inactive', this._resizerDispose ? 'ok' : 'info');
+
     // ── COMMAND CENTER (presentation only — reads live state + bus)
     this.commandCenter = new CommandCenter({
       ai: this.ai, runtime: this.runtime, memory: this.memoryManager,
@@ -356,18 +405,18 @@ class AuraApp {
     this._bootKey = (e) => { if (e.key === 'Enter') { e.preventDefault(); this.enter(); } };
     window.addEventListener('keydown', this._bootKey);
 
-    // ── Developer fast boot: skip the click-to-enter gate ───────────────
-    // When devSkipBoot is enabled the boot sequence still runs in full
-    // (so all modules initialise), but the operator confirmation gate is
-    // bypassed automatically. Audio init is skipped — no user gesture means
-    // no autoplay policy issue during dev work. Set in Settings → Developer.
-    if (config.get('devSkipBoot')) {
-      setTimeout(() => this.enter(true), 80);
+    // ── Fast path: no click-to-enter gate, no greeting, no jingle ───────
+    // Return visits (and devSkipBoot) enter silently; audio unlocks lazily
+    // on the first real gesture instead (see enter()).
+    if (this.fastBoot) {
+      this.enter(true, { silent: true });
+      return;
     }
   }
 
-  async enter(devMode = false) {
+  async enter(devMode = false, opts = {}) {
     window.removeEventListener('keydown', this._bootKey);
+    writeBootFlag(safeSession());
     $('boot').classList.add('done');
     setTimeout(() => { $('boot').style.display = 'none'; }, devMode ? 0 : 700);
     $('app').hidden = false;
@@ -378,11 +427,23 @@ class AuraApp {
       await this.audio.init();
       this.audio.sfx('boot');
       this.audio.sync();
+    } else if (!this._audioUnlockArmed) {
+      // No gesture on this path, so unlock audio on the first real one —
+      // return visits must not lose all sound.
+      this._audioUnlockArmed = true;
+      const unlock = () => { this.audio.init(); this.audio.sync(); };
+      window.addEventListener('pointerdown', unlock, { once: true });
+      window.addEventListener('keydown', unlock, { once: true });
     }
 
     bus.emit(EV.READY, {});
     state.set({ booted: true });
     this.syncAll();
+
+    // Reloads open on the persisted history, not a blank panel. Runs on
+    // both paths; the cinematic path still greets afterwards.
+    this.restoreConversation();
+    this.syncChatSelector();
 
     // First run with no brain configured → show the setup wizard instead of
     // dropping the user into a chat that can't think.
@@ -392,11 +453,13 @@ class AuraApp {
       return;   // greet() runs when the wizard closes
     }
 
-    setTimeout(() => this.greet(), 500);
+    // Silent entries (return visits, dev fast boot) skip the greeting —
+    // hearing "Good evening, Commander" on every navigation is the bug.
+    if (!opts.silent) setTimeout(() => this.greet(), 500);
     $('input')?.focus();
   }
 
-  tick() { return new Promise(r => setTimeout(r, 55)); }
+  tick() { return this.fastBoot ? Promise.resolve() : new Promise(r => setTimeout(r, 55)); }
 
   /** HUD clock — real time, updated once a second. */
   _startHudClock() {
@@ -588,19 +651,27 @@ class AuraApp {
     bus.on(EV.AI_MEMORY_UPDATED, ({ count }) => { $('stat-mem').textContent = count; });
 
     // ── voice
-    bus.on(EV.STT_START, () => {
+    bus.on(EV.STT_START, ({ mode } = {}) => {
       this.setStatus('LISTENING');
-      $('btn-mic').classList.add('live');
-      $('dock-mic').classList.add('live');
-      $('status-pill').classList.add('live');
-      this.audio.sfx('listen');
+      if (mode === 'wake') {
+        $('dock-wake')?.classList.add('live');
+        const badge = $('wake-status-badge');
+        if (badge) { badge.textContent = 'LISTENING'; badge.className = 'badge active'; }
+      } else {
+        $('btn-mic')?.classList.add('live');
+        $('dock-mic')?.classList.add('live');
+        $('status-pill')?.classList.add('live');
+        this.audio.sfx('listen');
+      }
     });
-    bus.on(EV.STT_END, () => {
-      $('btn-mic').classList.remove('live');
-      $('dock-mic').classList.remove('live');
-      $('status-pill').classList.remove('live');
+    bus.on(EV.STT_END, ({ mode } = {}) => {
+      if (mode !== 'wake') {
+        $('btn-mic')?.classList.remove('live');
+        $('dock-mic')?.classList.remove('live');
+        $('status-pill')?.classList.remove('live');
+      }
       $('interim').hidden = true;
-      if (!state.get('aiStreaming')) this.setStatus('IDLE');
+      if (!state.get('aiStreaming') && this.voice.input.mode !== 'wake') this.setStatus('IDLE');
     });
     bus.on(EV.STT_PARTIAL, ({ text }) => {
       const el = $('interim');
@@ -610,9 +681,13 @@ class AuraApp {
     });
     bus.on(EV.STT_FINAL, ({ text }) => {
       $('interim').hidden = true;
+      // A final means the user spoke — the wake prompt window is over.
+      clearTimeout(this._wakePromptTimer);
+      this._wakePromptTimer = null;
       if (!text.trim()) return;
       if (config.get('autoSendOnFinal')) {
         this.voice.input.stop();
+        if (this.maybeFeatureIntent(text)) return;
         this.send(text);
       } else {
         const inp = $('input');
@@ -634,22 +709,51 @@ class AuraApp {
       // Visible, not silent: the user should know why their "input" vanished.
       this.log(`Ignored own speech echo: “${String(text).slice(0, 48)}”`, 'warn');
     });
+    // Memory confirmations — AURA says what it remembers, honestly:
+    //  • storing a preference → immediate "I remember…" system line
+    //  • USING a remembered preference → line once the reply settles.
+    bus.on('memory:stored', ({ key, value }) => {
+      const k = String(key || '').replace(/([A-Z])/g, ' $1').toLowerCase();
+      this.pushSystemMessage(`🧠 I remember — ${k}: ${value}`);
+    });
+    bus.on('memory:recalled', ({ hits }) => {
+      this._recalledThisTurn = (hits || []).slice(0, 3);
+    });
+    bus.on(EV.AI_STREAM_END, () => {
+      const hits = this._recalledThisTurn;
+      this._recalledThisTurn = null;
+      if (hits?.length) {
+        const line = hits.map(h => `${String(h.key).replace(/([A-Z])/g, ' $1').toLowerCase()} = ${h.value}`)
+          .join(' · ');
+        this.pushSystemMessage(`🧠 I remember — ${line}`);
+      }
+    });
     bus.on(EV.STT_ERROR, ({ message, fatal, quiet }) => {
       // `quiet` = a recurring, self-healing condition (Chrome's speech service
       // dropping out). It goes to the log, not to a toast, so a bad connection
       // does not bury the UI in warnings.
       if (quiet) { this.log(message, 'warn'); return; }
       this.toast(fatal ? 'error' : 'warn', message);
-      if (fatal) { $('btn-mic').classList.remove('live'); $('dock-mic').classList.remove('live'); }
+      if (fatal) { $('btn-mic')?.classList.remove('live'); $('dock-mic')?.classList.remove('live'); }
     });
     bus.on(EV.WAKE_WORD, ({ command, matched, source }) => {
+      if (this._wakeGreetingActive) return;
       this.audio.sfx('confirm');
       this.toast('success', `🎙 Wake word "${matched || 'AURA'}" detected!`);
       bus.emit(EV.AVATAR_EMOTION, { emotion: 'surprised' });
+      const badge = $('wake-status-badge');
+      if (badge) { badge.textContent = 'DETECTED'; badge.className = 'badge success'; }
 
       const cleanCmd = (command || '').trim();
       if (cleanCmd && cleanCmd.length > 1) {
-        // Full command provided in one breath (e.g. "Hey Aura, open WhatsApp")
+        // Full command provided in one breath (e.g. "Hey Aura, open WhatsApp").
+        // Mark the turn as wake-originated so commander follow-up mode can
+        // re-arm the mic once the reply finishes (one command, no re-wake).
+        this._commanderPending = true;
+        this.setStatus('LISTENING');
+        // Feature popups take priority over narration: same router typed
+        // and spoken commands use (maybeFeatureIntent).
+        if (this.maybeFeatureIntent(cleanCmd)) return;
         this.send(cleanCmd);
       } else {
         // Wake word only (e.g. "AURA" or "Hey Nova")
@@ -659,46 +763,72 @@ class AuraApp {
 
         // Speak greeting
         const emotion = greet.includes('Commander') ? 'questioning' : 'happy';
-        this.voice.output.speak(greet, { emotion });
+        this._wakeGreetingActive = true;
 
-        // Once greeting finishes, switch to active command listening
-        const onGreetingDone = () => {
-          bus.off(EV.TTS_END, onGreetingDone);
+        // startCommandMode: called after greeting TTS ends (or immediately if TTS disabled)
+        const startCommandMode = () => {
+          this._wakeGreetingActive = false;
           this.voice.input.start('command');
-
           // Auto-revert to wake listening if nothing heard after 8 seconds
           clearTimeout(this._wakePromptTimer);
           this._wakePromptTimer = setTimeout(() => {
+            this._wakePromptTimer = null;
             if (config.get('wakeWordEnabled') && this.voice.input.mode === 'command' && !state.get('aiStreaming')) {
               this.voice.input.start('wake');
             }
           }, 8000);
         };
-        bus.on(EV.TTS_END, onGreetingDone);
+
+        const ttsEnabled = config.get('ttsEnabled') && this.voice.output.supported;
+        if (ttsEnabled) {
+          this.voice.output.speak(greet, { emotion });
+          // Use once() to avoid handler leaks if TTS fires or fails multiple times
+          bus.once(EV.TTS_END, startCommandMode);
+        } else {
+          // TTS disabled — switch to command mode immediately after brief pause
+          setTimeout(startCommandMode, 300);
+        }
       }
     });
 
+    // ── proactive assistant: event-driven nudges, never silent actions
+    this.proactive.start();
+    bus.on(EV.PROACTIVE_NOTIFY, ({ rule, title, text, speak }) => {
+      this.toast('info', `\u{1F4A1} ${title} \u2014 ${text}`);
+      if (speak && config.get('proactiveVoice') !== false && config.get('ttsEnabled')) {
+        this.voice.output.speak(`${title}. ${text}`);
+      }
+    });
+    window.addEventListener('online', () => this.proactive.handleOnlineStatus(true));
+    window.addEventListener('offline', () => this.proactive.handleOnlineStatus(false));
+    this.proactive.handleOnlineStatus(navigator.onLine !== false);
+    setInterval(() => this.proactive.pollBattery(), 5 * 60 * 1000);
+    this.proactive.pollBattery();
     bus.on(EV.TTS_START, () => { this.setStatus('SPEAKING'); $('status-pill').classList.add('speaking');
       $('btn-interrupt').hidden = false;
-      // Half-duplex is owned by SpeechInput itself (it subscribes to
-      // TTS_START/END), so every TTS source is covered — including gesture
-      // greetings and wake-word replies that never pass through main.js.
+      this._postVoiceSpeaking(true);
     });
     bus.on(EV.TTS_END, () => {
       $('status-pill').classList.remove('speaking');
+      this._postVoiceSpeaking(false);
       $('btn-interrupt').hidden = true;
       if (!state.get('aiStreaming') && !state.get('sttActive')) this.setStatus('IDLE');
+
+      // Do NOT interrupt if greeting is being spoken or prompt command window is active
+      if (this._wakeGreetingActive || this._wakePromptTimer) {
+        return;
+      }
 
       // Seamlessly resume wake-word listening after TTS ends
       if (config.get('wakeWordEnabled') && !state.get('aiStreaming')) {
         setTimeout(() => {
-          if (config.get('wakeWordEnabled') && !state.get('aiStreaming') && !this.voice.output.speaking) {
+          if (config.get('wakeWordEnabled') && !state.get('aiStreaming') && !this.voice.output.speaking && !this._wakePromptTimer) {
             this.voice.input.start('wake');
           }
         }, 500);
       }
     });
-    bus.on(EV.TTS_INTERRUPT, () => { $('btn-interrupt').hidden = true; $('status-pill').classList.remove('speaking'); });
+    bus.on(EV.TTS_INTERRUPT, () => { $('btn-interrupt').hidden = true; $('status-pill').classList.remove('speaking'); this._postVoiceSpeaking(false); });
 
     // ── vision
     bus.on(EV.CAM_START, () => {
@@ -772,6 +902,9 @@ class AuraApp {
     });
     bus.on(EV.AI_STREAM_END, () => {
       $('composer-hint').textContent = `${this.ai.providerLabel}${state.get('aiModel') ? ' · ' + state.get('aiModel') : ''}`;
+      // Commander follow-up: the reply is done, offer ONE command without a
+      // re-wake (voice and UI both stay quiet while TTS is still speaking).
+      this._rearmCommander();
     });
     bus.on(EV.UI_TOAST, ({ type, text, duration }) => this.toast(type || 'info', text, duration));
     bus.on(EV.LOG, ({ text }) => this.pushEventLog(text));
@@ -816,6 +949,7 @@ class AuraApp {
     $('btn-send').addEventListener('click', () => this.sendFromInput());
     $('btn-mic').addEventListener('click', () => this.toggleMic());
     $('dock-mic').addEventListener('click', () => this.toggleMic());
+    $('dock-wake')?.addEventListener('click', () => this.toggleWakeWord());
     $('dock-speak').addEventListener('click', () => this.toggleVoiceOutput());
     $('btn-stop').addEventListener('click', () => { this.ai.stop('user'); this.audio.sfx('click'); });
     $('btn-continue').addEventListener('click', () => { this.ai.continue(); this.audio.sfx('click'); });
@@ -823,6 +957,26 @@ class AuraApp {
     $('btn-interrupt').addEventListener('click', () => { this.voice.output.cancel('user'); this.audio.sfx('click'); });
     $('btn-clear').addEventListener('click', () => {
       this.ai.clear(); this.clearTranscript(); this.toast('info', 'Memory cleared.');
+      this.syncChatSelector();
+    });
+    $('sel-chat')?.addEventListener('change', async (e) => {
+      const id = await this.memoryManager.conversation.switchSession(e.target.value);
+      if (id) { this.clearTranscript(); this.restoreConversation(); }
+      this.syncChatSelector();
+    });
+    $('btn-newchat')?.addEventListener('click', async () => {
+      await this.memoryManager.conversation.newSession();
+      this.clearTranscript();
+      this.syncChatSelector();
+      this.toast('info', 'New chat started.');
+    });
+    $('btn-delchat')?.addEventListener('click', async () => {
+      const chats = await this.memoryManager.conversation.sessions();
+      const cur = chats.find(c => c.id === this.memoryManager.conversation.sessionId);
+      if (!confirm(`Delete “${cur?.title || 'this chat'}” (${cur?.count || 0} messages)?`)) return;
+      await this.memoryManager.conversation.deleteSession(this.memoryManager.conversation.sessionId);
+      this.clearTranscript(); this.restoreConversation();
+      this.syncChatSelector();
     });
     $('btn-export').addEventListener('click', () => plugins.run('/export').then(r => r.output && this.toast('success', r.output)));
 
@@ -866,6 +1020,24 @@ class AuraApp {
     this.wireAgentState();
     this.wireTaskCards();
     this.wireAuraLiveToggle();
+    // Master Controls: hide every [data-flag] element whose feature is off.
+    // Fail-open — a fetch error hides nothing, so the site can't brick.
+    applyFlagVisibility().then((s) => {
+      const off = Object.keys(s).filter((k) => s[k] === false);
+      if (off.length) this.log(`Master Controls: ${off.length} feature(s) hidden`, 'warn');
+      // If the ACTIVE settings tab was hidden, move to the first visible one
+      // so the modal never opens onto an orphaned, unreachable pane.
+      const active = document.querySelector('.tab.active');
+      if (active?.hidden) {
+        const first = document.querySelector('.tab:not([hidden])');
+        if (first) first.dispatchEvent(new Event('click'));
+      }
+      // Demo-state chip: how many features are OFF, right now, in the topbar.
+      renderControlsChip($('controls-chip'));
+    });
+    // Keep the chip honest as flags change elsewhere (controls page, resets,
+    // feature launcher toasts) by re-reading on window focus.
+    window.addEventListener('focus', () => renderControlsChip($('controls-chip')));
     this.devConsole?.mount();
     this.wireAvatarHeight();
     $('face-enrol')?.addEventListener('click', () => this.startFaceEnrollment());
@@ -912,6 +1084,7 @@ class AuraApp {
         if (t.dataset.tab === 'appearance') this.renderAppearance();
         if (t.dataset.tab === 'memory') this.renderMemory();
         if (t.dataset.tab === 'vision') this.renderFaces();
+        if (t.dataset.tab === 'keys') this.renderKeysSpend();
         if (t.dataset.tab === 'devices') { this.refreshDevices(); this.syncDocs(); }
         if (t.dataset.tab === 'desktop') {
           this.renderWebResearch(); this.renderAutomation();
@@ -947,6 +1120,7 @@ class AuraApp {
     $('set-provider').addEventListener('change', async (e) => {
       config.set('provider', e.target.value);
       $('field-ollama').hidden = e.target.value !== 'ollama' && e.target.value !== 'auto';
+      $('field-ollama-timeout').hidden = e.target.value !== 'ollama' && e.target.value !== 'auto';
       await this.ai.resolve();
       this.updateModelHint();
       this.toast('info', `AI core → ${this.ai.providerLabel}`);
@@ -959,6 +1133,21 @@ class AuraApp {
       });
     });
     bindText('set-ollama-url', 'ollamaUrl', () => this.ai.resolve());
+    $('set-ollama-timeout').addEventListener('change', async (e) => {
+      const v = parseInt(e.target.value, 10);
+      try {
+        const r = await fetch('/api/ollama/timeout', { method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ timeoutSec: v }) });
+        const d = await r.json();
+        if (d && d.ok) {
+          e.target.value = d.timeoutSec;
+          this.toast('info', `Ollama timeout \u2192 ${d.timeoutSec}s`);
+        } else {
+          this.toast('warn', (d && d.message) || 'Could not save timeout.');
+        }
+      } catch (err) { this.toast('warn', 'Could not save timeout.'); }
+    });
     bindText('set-model', 'model', () => this.ai.resolve());
     bindRange('set-temp', 'temperature', 'lbl-temp', v => v.toFixed(2));
     bindRange('set-tokens', 'maxTokens', 'lbl-tokens');
@@ -1003,9 +1192,35 @@ class AuraApp {
     $('btn-test-voice').addEventListener('click', () =>
       this.voice.output.speak('AURA voice system online. All modules nominal, Commander.'));
     bindText('set-sttlang', 'sttLang');
+    bindText('set-wake-engine', 'wakeWordEngine', () => {
+      // Re-route live audio when the engine changes mid-listen.
+      if (config.get('wakeWordEnabled')) { this.setWakeWord(false); this.setWakeWord(true); }
+    });
+    bindText('set-picovoice-key', 'picovoiceKey');
     bindCheck('set-autosend', 'autoSendOnFinal');
+    bindCheck('set-verify-actions', 'verifyDesktopActions');
     bindText('set-commander-greeting', 'commanderGreeting');
     bindCheck('set-wake', 'wakeWordEnabled', (v) => this.setWakeWord(v));
+    bindCheck('set-proactive', 'proactiveEnabled');
+    bindCheck('set-proactive-voice', 'proactiveVoice');
+    const bindProRule = (id, rule) => {
+      const el = $(id);
+      el?.addEventListener('change', () => {
+        config.set('proactiveRules', { ...(config.get('proactiveRules') || {}), [rule]: el.checked });
+      });
+    };
+    bindProRule('set-pro-longtask', 'longTask');
+    bindProRule('set-pro-taskfailed', 'taskFailed');
+    bindProRule('set-pro-backonline', 'backOnline');
+    bindProRule('set-pro-lowbattery', 'lowBattery');
+    // Sync initial checkbox state (bindCheck only wires change -> config).
+    const proRules = config.get('proactiveRules') || {};
+    if ($('set-proactive')) $('set-proactive').checked = config.get('proactiveEnabled') !== false;
+    if ($('set-proactive-voice')) $('set-proactive-voice').checked = config.get('proactiveVoice') !== false;
+    if ($('set-pro-longtask')) $('set-pro-longtask').checked = proRules.longTask !== false;
+    if ($('set-pro-taskfailed')) $('set-pro-taskfailed').checked = proRules.taskFailed !== false;
+    if ($('set-pro-backonline')) $('set-pro-backonline').checked = proRules.backOnline !== false;
+    if ($('set-pro-lowbattery')) $('set-pro-lowbattery').checked = proRules.lowBattery !== false;
     bindText('set-wakeword', 'wakeWord');
 
     // Wake Word Tag Manager UI
@@ -1035,6 +1250,12 @@ class AuraApp {
         config.set('wakeWords', next);
         config.set('wakeWord', next.join(', '));
         this._renderWakeTags();
+        // Mirror to SQLite (same deterministic id the server falls back to),
+        // so custom phrases survive profile wipes and sync on next boot.
+        // Fire-and-forget: the client never throws and no-ops offline.
+        void persistenceClient.saveWakePhrase({
+          id: trimmed.replace(/\s+/g, '_'), name: trimmed, phrase: trimmed, enabled: true,
+        });
         this.toast('ok', `Added wake word: "${trimmed}"`);
       }
     };
@@ -1060,6 +1281,8 @@ class AuraApp {
       config.set('wakeWords', next);
       config.set('wakeWord', next.join(', '));
       this._renderWakeTags();
+      // Mirror the removal to SQLite so the phrase does not resurrect on boot.
+      if (removed) void persistenceClient.deleteWakePhrase(String(removed).replace(/\s+/g, '_'));
       this.toast('info', `Removed wake word: "${removed}"`);
     });
     selWakePresets?.addEventListener('change', (e) => {
@@ -1140,6 +1363,10 @@ class AuraApp {
     const c = config.get();
     $('set-provider').value = c.provider;
     $('field-ollama').hidden = !(c.provider === 'ollama' || c.provider === 'auto');
+    $('field-ollama-timeout').hidden = !(c.provider === 'ollama' || c.provider === 'auto');
+    fetch('/api/ollama/timeout', { cache: 'no-store' }).then(r => r.json()).then(d => {
+      if (d && d.ok) $('set-ollama-timeout').value = d.timeoutSec;
+    }).catch(() => {});
     $('set-ollama-url').value = c.ollamaUrl;
     $('set-model').value = c.model;
     $('set-temp').value = c.temperature; $('lbl-temp').textContent = Number(c.temperature).toFixed(2);
@@ -1159,8 +1386,11 @@ class AuraApp {
     $('set-vol').value = c.ttsVolume; $('lbl-vol').textContent = Number(c.ttsVolume).toFixed(2);
     $('set-sttlang').value = c.sttLang;
     $('set-autosend').checked = c.autoSendOnFinal;
+    if ($('set-verify-actions')) $('set-verify-actions').checked = c.verifyDesktopActions !== false;
     $('set-commander-greeting').value = c.commanderGreeting || 'Yes, Commander?';
     $('set-wake').checked = c.wakeWordEnabled;
+    if ($('set-wake-engine')) $('set-wake-engine').value = c.wakeWordEngine || 'browser';
+    if ($('set-picovoice-key')) $('set-picovoice-key').value = c.picovoiceKey || '';
     if ($('set-wakeword')) $('set-wakeword').value = c.wakeWord || '';
     this._renderWakeTags?.();
     $('voice-support').className = this.voice.input.supported ? 'note good' : 'note bad';
@@ -1452,13 +1682,35 @@ class AuraApp {
       const f = /** @type {any} */ (e.target).files?.[0];
       if (!f) return;
       const out = $('av-import-status');
-      out.textContent = `Loading ${f.name} (${(f.size / 1048576).toFixed(1)} MB)…`;
       if (!this.avatarManager) { out.textContent = '✗ Switch to the "Full body" renderer first.'; return; }
-      const r = await this.avatarManager.importModel(f);
-      out.textContent = r.ok
-        ? `✓ ${f.name} loaded. ${(await this.avatarManager.status()).detail?.detail || ''}`
-        : `✗ ${r.reason}`;
-      if (r.ok) this.audio.sfx('confirm');
+
+      // LIVE IMPORT TALKBACK — every stage (engine, parse, skeleton mapping,
+      // morphs, springs, toon) appears here, so "0 bones mapped" shows the
+      // exact cause instead of a silent blank avatar.
+      const log = (msg, cls = '') => {
+        const div = document.createElement('div');
+        div.className = `av-import-line ${cls}`.trim();
+        div.textContent = msg;
+        out.appendChild(div);
+        out.scrollTop = out.scrollHeight;
+      };
+      out.innerHTML = '';
+      out.classList.add('av-import-log');
+
+      const onProgress = ({ step, message }) => {
+        log(`▸ ${message}`, ['error'].includes(step) ? 'err' : '');
+      };
+      log(`Importing ${f.name} (${(f.size / 1048576).toFixed(1)} MB)…`);
+
+      const r = await this.avatarManager.importModel(f, { onProgress });
+      const detail = (await this.avatarManager.status()).detail;
+      if (r.ok) {
+        log(`✓ ${f.name} loaded. ${detail?.detail || ''}`, 'ok');
+        this.audio.sfx('confirm');
+      } else {
+        log(`✗ ${r.reason}`, 'err');
+        this.audio.sfx('error');
+      }
       await this.renderAvatarManager();
     });
 
@@ -1538,12 +1790,6 @@ class AuraApp {
     $$('#dt-policy input[name="tpolicy"]').forEach(el => {
       el.addEventListener('change', async () => {
         const val = /** @type {any} */ (el).value;
-        // 'open' disables every confirmation — make the user mean it.
-        if (val === 'open') {
-          const typed = prompt(
-            'This lets AURA run ANY command with no confirmation.\n\nType CONFIRM to enable it:');
-          if (typed !== 'CONFIRM') { await this.renderTerminalPolicy(true); return; }
-        }
         const res = await this.actions.setPolicy(val);
         this.toast(res.ok ? 'success' : 'warn', res.message || 'Policy updated.');
         this._policyCache = null;
@@ -1620,6 +1866,18 @@ class AuraApp {
   /** Re-apply the whole theme from config. Cheap: it only writes CSS vars. */
   applyAppearance() {
     applyThemeVars(config.get());
+  }
+
+  /** Keys & Spend — API keys, budget, usage ledger, DB (one page). */
+  async renderKeysSpend() {
+    const host = document.querySelector('#keys-spend');
+    if (!host) return;
+    try {
+      const { renderKeysSpend } = await import('../ui/keys-spend.js');
+      await renderKeysSpend(host, { toast: (kind, msg) => this.toast(kind, msg) });
+    } catch (e) {
+      host.textContent = `Keys & Spend unavailable: ${e?.message || e}`;
+    }
   }
 
   renderAppearance() {
@@ -2142,13 +2400,20 @@ class AuraApp {
     $('fx-canvas').style.display = config.get('particles') ? '' : 'none';
     $('stat-core').textContent = this.ai.providerLabel.replace(' (local)', '');
     $('composer-hint').textContent = this.ai.providerLabel;
-    if (config.get('wakeWordEnabled')) this.setWakeWord(true);
+    if (config.get('wakeWordEnabled')) {
+      this.setWakeWord(true);
+    } else {
+      $('dock-wake')?.classList.remove('active', 'live');
+    }
   }
 
   syncToggles() {
     const on = config.get('ttsEnabled');
     $('dock-speak').classList.toggle('muted', !on);
     $('dock-speak').querySelector('.dock-ico').textContent = on ? '🔊' : '🔇';
+    const wakeOn = !!config.get('wakeWordEnabled');
+    $('dock-wake')?.classList.toggle('active', wakeOn);
+    if (!wakeOn) $('dock-wake')?.classList.remove('live');
   }
 
   /* ══════════════════ UI FACADE (used by plugins/gestures) ══════════════════ */
@@ -2964,7 +3229,49 @@ class AuraApp {
     }
   }
 
-  pushUserMessage(text) { this.createMessageEl('user', text); }
+  /**
+   * Re-render the persisted conversation tail into a fresh transcript so a
+   * reload opens on the history, not a blank panel. Rendering is DOM-only
+   * (memory is the source of truth), nothing speaks, and any failure leaves
+   * the panel blank instead of crashing boot.
+   * @returns {number} messages rendered
+   */
+  restoreConversation(limit = 30) {
+    let rendered = 0;
+    try {
+      const all = this.memoryManager?.conversation?.all?.() || [];
+      for (const m of selectHistoryTail(all, limit)) {
+        if (m.role === 'user') this.pushUserMessage(m.content);
+        else this.pushAssistantMessage(m.content);
+        rendered++;
+      }
+      if (rendered) this.scrollTranscript();
+    } catch { /* blank panel beats a crashed boot */ }
+    return rendered;
+  }
+
+  /** Rebuild the chat switcher from the session index. Never throws. */
+  async syncChatSelector() {
+    try {
+      const sel = $('sel-chat');
+      if (!sel) return;
+      const conv = this.memoryManager?.conversation;
+      const chats = (await conv?.sessions?.()) || [];
+      const active = conv?.sessionId;
+      sel.innerHTML = chats.map(c =>
+        `<option value="${c.id}">${c.title.replace(/[<>&"]/g, m => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[m]))} (${c.count})</option>`
+      ).join('') || '<option value="">New chat</option>';
+      if (active) sel.value = active;
+    } catch { /* selector stays stale rather than breaking boot */ }
+  }
+
+  pushUserMessage(text) {
+    this.createMessageEl('user', text);
+    // Titles form from the first exchange — refresh the switcher while young.
+    try {
+      if ((this.memoryManager?.conversation?.messages.length || 0) <= 4) this.syncChatSelector();
+    } catch {}
+  }
   pushAssistantMessage(text) { this.createMessageEl('assistant', text); this.setCaption(text.slice(0, 190)); }
   pushSystemMessage(text) { this.createMessageEl('system', text); }
   clearTranscript() { $('transcript').innerHTML = ''; this.setCaption(''); }
@@ -3205,6 +3512,10 @@ class AuraApp {
     if (!text) return;
     inp.value = '';
     this.autoGrow(inp);
+    // Feature popups: "create ppt on X for holiday homework" opens the PPT
+    // Builder instead of streaming a chat answer — the user picks design,
+    // length, images and motion, then AURA's subsystem builds it.
+    if (this.maybeFeatureIntent(text)) return;
     this.send(text);
   }
 
@@ -3212,6 +3523,178 @@ class AuraApp {
     this.openPanel('chat');
     this.audio.sfx('click');
     this.ai.send(text);
+  }
+
+  /**
+   * ONE intent router for every input path — typed, wake word, STT final.
+   * Order matters (most specific first):
+   *   1. feature popup     — "make a ppt on X"          → PPT Builder
+   *   2. device voice      — "open youtube on my phone" → canonical /devices
+   *   3. spoken command    — "timer 5 minutes", "theme crimson", "open
+   *                          whatsapp", "mute yourself"... → the SAME slash
+   *                          command as typing it (works on offline core)
+   *   4. everything else   → conversation (the model / local core)
+   * Nothing here bypasses a safety gate: commands run through plugins.run,
+   * exactly like typed input. Returns true when handled.
+   */
+  /**
+   * Arm a numbered follow-up choice ("say 1 or 2") for the next utterance.
+   * Called by /bored, /music and /play; resolves in maybeFeatureIntent via
+   * the pure parseChoice() helper. Voice follow-ups arrive through the
+   * commander re-arm window; typed users get a full 60 seconds.
+   * @param {{label:string, cmd:string}[]} options
+   */
+  armPendingChoice(options) {
+    const opts = (options || []).filter(o => o && o.cmd).slice(0, 9);
+    if (!opts.length) return;
+    this._pendingChoice = { options: opts, until: Date.now() + 60000 };
+  }
+
+  maybeFeatureIntent(text) {
+    // Pending numbered choice ("one", "the second one", "cancel") — armed
+    // by /bored, /music and /play. Checked FIRST so a bare number never
+    // falls through to the AI; anything else leaves the choice armed until
+    // its window lapses.
+    if (this._pendingChoice) {
+      if (Date.now() >= this._pendingChoice.until) {
+        this._pendingChoice = null;
+      } else {
+        const ch = parseChoice(text, this._pendingChoice.options.length);
+        if (ch?.kind === 'pick') {
+          const opt = this._pendingChoice.options[ch.index];
+          this._pendingChoice = null;
+          this.pushSystemMessage(`🗣 understood — option ${ch.index + 1}: **${opt.label}**`);
+          this.ai.send(opt.cmd);
+          return true;
+        }
+        if (ch?.kind === 'cancel') {
+          this._pendingChoice = null;
+          this.pushSystemMessage('No problem — cancelled.');
+          return true;
+        }
+      }
+    }
+
+    const f = parseFeatureIntent(text);
+    if (f) {
+      this.openFeaturePopup(f.kind, f.prefill);
+      return true;
+    }
+    if (this.maybeDeviceIntent(text)) return true;
+
+    // "open the live screen" (optionally "…and <task>") → navigate to /screen
+    // with the task preloaded; the live page auto-runs it (armed gates intact).
+    const nav = parseLiveNav(text);
+    if (nav) {
+      if (config.get('auraLiveEnabled') === false) {
+        this.pushSystemMessage('AURA Live is switched OFF in Master Controls — re-enable it there to open it.');
+        return true;
+      }
+      window.location.href = `/screen${nav.prompt ? `?prompt=${encodeURIComponent(nav.prompt)}` : ''}`;
+      return true;
+    }
+
+    // Every other AURA page by voice ("open games", "take me to the
+    // 3d models", "open the database"…). Runs BEFORE interpretSpokenCommand
+    // whose generic "/open X" catch would otherwise hijack these into
+    // desktop-app launches. Flag-gated pages are checked first so a
+    // switched-off page answers honestly instead of showing raw JSON.
+    const pg = parsePageNav(text);
+    if (pg) {
+      this.pushSystemMessage(`🗣 understood — opening **${pg.label}**…`);
+      const gate = pg.flag ? flagIsOn(pg.flag) : Promise.resolve(true);
+      gate.then(
+        (on) => {
+          if (on) window.location.href = pg.page;
+          else this.pushSystemMessage(`⚠ **${pg.label}** is switched OFF in Master Controls — re-enable it there to open it.`);
+        },
+        () => { window.location.href = pg.page; },
+      );
+      return true;
+    }
+
+    // Feature flags by voice ("turn off the games page") — before the
+    // generic interpreter so page nouns resolve to /flag, not chatter.
+    const fl = parseFlagVoice(text);
+    if (fl) {
+      this.pushSystemMessage(`🗣 understood — running \`${fl}\``);
+      this.ai.send(fl);
+      return true;
+    }
+
+    const cmd = interpretSpokenCommand(text);
+    if (cmd) {
+      // Natural language → slash command, executed through the registry the
+      // same way typing it would be (engine's slash path bypasses the model,
+      // so this is still a deterministic route). The result lands in the
+      // transcript and is spoken by incremental TTS, so voice is answered
+      // by voice.
+      this.pushSystemMessage(`🗣 understood — running \`${cmd}\``);
+      this.ai.send(cmd);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Deterministic device command from natural language (typed or spoken).
+   * Async by nature (bridge round trip) but returns a boolean immediately so
+   * callers can stop the AI route; the result lands in the transcript.
+   *
+   * @param {string} text
+   * @returns {boolean} true when a device intent was recognized
+   */
+  maybeDeviceIntent(text) {
+    const p = parseDeviceVoiceIntent(text);
+    if (!p) return false;
+    const A = this.actions;
+    const finish = (r) => {
+      const msg = r?.ok ? r.message : `⚠ ${r?.message || 'Device command failed.'}`;
+      this.pushAssistantMessage(msg);
+      this.pushEventLog(`device voice: ${p.sub} ${p.arg}`.trim());
+      this.setCaption(String(msg).slice(0, 150));
+      this.audio?.sfx?.(r?.ok ? 'confirm' : 'error');
+    };
+    if (!A?.available) {
+      finish({ ok: false, message: 'No action bridge. Restart with `python serve.py --allow-actions`.' });
+      return true;
+    }
+    // '/' prefix keeps the device handler honest: unknown subcommands get the
+    // canonical usage text just like the typed command.
+    A.deviceCommand(p.sub, p.arg).then(finish).catch((e) => finish({ ok: false, message: String(e?.message || e) }));
+    return true;
+  }
+
+  /** Open a feature popup with shared context (engine + actions + config). */
+  async openFeaturePopup(id, prefill = {}) {
+    const r = await openFeature(id, prefill, {
+      engine: this.ai,
+      actions: this.actions,
+      config,
+      bus,
+      toast: (t, m) => this.toast(t, m),
+      audio: this.audio,
+    });
+    if (!r.ok) {
+      // Master Controls block (or unknown feature): stay honest, no dead
+      // "is open" message, and never pretend the feature opened.
+      if (r.flag) {
+        const f = flagLabel(r.flag);
+        this.pushSystemMessage(`🔒 ${f} is switched OFF in Master Controls — re-enable it there to use it.`);
+        this.toast('warn', `${f} is off.`);
+      } else if (r.reason && !r.reason.includes('feature off')) {
+        this.pushSystemMessage(`⚠️ ${id} could not open: ${r.reason}`);
+      }
+      return false;
+    }
+    // Tell the user a popup is open (voice + visible system line) so the
+    // wake-word request never ends in silence.
+    const label = { pptx: 'PPT Builder', docx: 'Word Builder', xlsx: 'Workbook Builder',
+                    research: 'Research' }[id] || 'feature';
+    this.pushSystemMessage(`🪟 ${label} is open — choose the design, length, images and motion, then generate.`);
+    this.voice.output?.speak?.(`The ${label} is open. Choose the design and I will build it.`,
+      { emotion: 'happy' });
+    return true;
   }
 
   autoGrow(el) {
@@ -3228,7 +3711,23 @@ class AuraApp {
     }
     this.voice.output.cancel('mic');
     const on = await this.voice.input.toggle('command');
-    if (!on) this.setStatus('IDLE');
+    if (!on) {
+      // User hung up: do not let a pending prompt timer re-open the mic.
+      clearTimeout(this._wakePromptTimer);
+      this._wakePromptTimer = null;
+      this.setStatus('IDLE');
+    }
+  }
+
+  /** Fire-and-forget speaking flag for the Python wake service (merges
+   * with service telemetry server-side; harmless when no service runs). */
+  _postVoiceSpeaking(on) {
+    try {
+      fetch('/api/voice/status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ speaking: !!on, speaking_source: 'browser-tts' }),
+      }).catch(() => {});
+    } catch { /* server absent — browser-only mode */ }
   }
 
   toggleVoiceOutput() {
@@ -3242,35 +3741,102 @@ class AuraApp {
   /**
    * Toggle wake-word listening.
    * Routes to the engine configured in Settings:
+   *   'python'    → NOVA voice service owns the mic (no browser mic)
    *   'porcupine' → WakeWordEngine (proper dedicated engine)
    *   'browser'   → existing SpeechInput wake scanning (fallback)
    *   'off'       → disables entirely
    */
   setWakeWord(on) {
     if (!on) {
-      this.voice.input.stop();
+      clearTimeout(this._wakePromptTimer);
+      this._wakePromptTimer = null;
+      if (this.voice.input.mode === 'wake') {
+        this.voice.input.stop();
+      }
+      this.wakeEngine.pause().catch(() => {});
+      this.wakeEngine.setPythonMode(false);
       config.set('wakeWordEnabled', false);
       if ($('set-wake')) $('set-wake').checked = false;
+      $('dock-wake')?.classList.remove('active', 'live');
+      const badge = $('wake-status-badge');
+      if (badge) { badge.textContent = 'OFF'; badge.className = 'badge'; }
       state.set({ wakeWordActive: false });
       return 'Wake word listening disabled.';
     }
 
-    if (!this.voice.input.supported) {
+    const engine = config.get('wakeWordEngine') || 'browser';
+    if (engine === 'off') {
       config.set('wakeWordEnabled', false);
       if ($('set-wake')) $('set-wake').checked = false;
+      return 'Wake engine is set to OFF in Settings \u2192 Voice.';
+    }
+    // Only the browser fallback needs Web Speech; python/porcupine do not.
+    if (engine === 'browser' && !this.voice.input.supported) {
+      config.set('wakeWordEnabled', false);
+      if ($('set-wake')) $('set-wake').checked = false;
+      $('dock-wake')?.classList.remove('active', 'live');
       const m = this.voice.input.unsupportedReason;
       this.toast('error', m);
-      return `⚠ ${m}`;
+      return `\u26A0 ${m}`;
     }
 
     config.set('wakeWordEnabled', true);
     if ($('set-wake')) $('set-wake').checked = true;
+    $('dock-wake')?.classList.add('active');
+    const badge = $('wake-status-badge');
+    if (badge) { badge.textContent = 'READY'; badge.className = 'badge active'; }
     state.set({ wakeWordActive: true });
 
+    if (engine === 'python') {
+      this._startPythonWakeDelegation();
+      return 'Delegating wake word to the Python voice service\u2026';
+    }
+    if (engine === 'porcupine') {
+      this._startPorcupineWake();
+      return 'Starting Porcupine wake engine\u2026';
+    }
     this.voice.input.start('wake');
-    const words = config.get('wakeWord') || 'aura, nova';
-    this.toast('info', `🎙 Multi-wake-word active: say "${words}" or "hey aura" anytime`);
-    return `Multi-wake-word active — listening for "${words}".`;
+    const words = config.get('wakeWord') || 'aura, nova, jarvis, computer';
+    this.toast('info', `\u{1F399} Continuous wake word active: say "${words}" anytime`);
+    return `Multi-wake-word active \u2014 listening for "${words}".`;
+  }
+
+  /** Python-service wake: probe liveness, then delegate (no browser mic). */
+  _startPythonWakeDelegation() {
+    const fallback = () => {
+      this.wakeEngine.setPythonMode(false);
+      this.voice.input.start('wake');
+      this.toast('warn', 'Python voice service not reachable \u2014 fell back to browser wake scanning.');
+    };
+    try {
+      Promise.resolve(this.wakeEngine.probePythonService()).then((live) => {
+        if (live) {
+          this.wakeEngine.setPythonMode(true);
+          const badge = $('wake-status-badge');
+          if (badge) { badge.textContent = 'PYTHON'; badge.className = 'badge active'; }
+          this.toast('info', '\u{1F399} Wake handled by the NOVA voice service \u2014 say "hey nova" anytime.');
+        } else fallback();
+      }).catch(fallback);
+    } catch { fallback(); }
+  }
+
+  /** Porcupine wake via the dedicated engine, with browser fallback. */
+  _startPorcupineWake() {
+    this.wakeEngine.start({
+      accessKey: config.get('picovoiceKey') || '',
+      keyword: config.get('wakeWord') || 'porcupine',
+      modelUrl: config.get('wakeWordModelUrl') || undefined,
+    }).then(() => {
+      this.toast('info', '\u{1F399} Porcupine wake engine listening.');
+    }).catch((e) => {
+      this.voice.input.start('wake');
+      this.toast('warn', `Porcupine unavailable (${e?.message || e}) \u2014 fell back to browser wake scanning.`);
+    });
+  }
+
+  toggleWakeWord() {
+    const cur = !!config.get('wakeWordEnabled');
+    return this.setWakeWord(!cur);
   }
 
   /** Show exactly why camera/mic are unavailable, with the fix. */
@@ -3343,6 +3909,43 @@ class AuraApp {
       if (r.mode === 'webxr') $('ar-badge').hidden = false;
     }
     return r.message;
+  }
+
+  /**
+   * Commander follow-up mode. Called when a wake-originated reply finishes:
+   * the mic re-arms for ONE follow-up command without re-waking, then reverts
+   * to wake-only scanning when the window closes. Pure decision logic lives
+   * in voice/commander.js (tested there).
+   */
+  _rearmCommander() {
+    clearTimeout(this._commanderTimer);
+    clearTimeout(this._commanderRevertTimer);
+    const ready = shouldRearmCommander({
+      wakeOriginated: this._commanderPending,
+      followupEnabled: config.get('commanderFollowup'),
+      wakeWordEnabled: config.get('wakeWordEnabled'),
+      streaming: !!state.get('aiStreaming'),
+      speaking: this.voice.output?.speaking,
+    });
+    if (!ready) { this._commanderPending = false; return; }
+
+    this._commanderTimer = setTimeout(() => {
+      if (!this._commanderPending) return;
+      this._commanderPending = false;
+      if (this.voice.input.supported && !state.get('aiStreaming') && !this.voice.output.speaking) {
+        this.voice.input.start('command');
+        this.setStatus('LISTENING');
+        this.toast('info', 'Commander follow-up — say one more command, no wake word needed.');
+        this.log('Commander follow-up window open (12s, one command)', 'ok');
+        this._commanderWindowUntil = Date.now() + FOLLOWUP_WINDOW_MS;
+        this._commanderRevertTimer = setTimeout(() => {
+          if (this.voice.input.mode === 'command'
+              && !followupOpen(Date.now(), this._commanderWindowUntil)) {
+            this.voice.input.start('wake');
+          }
+        }, FOLLOWUP_WINDOW_MS + 600);
+      }
+    }, REARM_DELAY_MS);
   }
 
   handleVoiceCommand(cmd) {
@@ -3586,6 +4189,11 @@ window.AURA = app;   // expose for debugging + automated tests
 
 app.boot().catch(err => {
   console.error('[AURA] boot failed', err);
+  // The fast path hides the overlay up front — a real failure must be
+  // visible, with the full log history our log() calls preserved.
+  document.documentElement.classList.remove('aura-fastboot');
+  const overlay = document.getElementById('boot');
+  if (overlay) overlay.style.display = '';
   const ul = document.getElementById('boot-log');
   if (ul) {
     const li = document.createElement('li');
