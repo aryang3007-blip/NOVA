@@ -168,7 +168,9 @@
   </div>
 </div>
 
-<script>
+<script type="module">
+// Module (not a classic script) because it imports the DB token helper.
+import { dbFetch } from './js/core/db-token.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -222,7 +224,6 @@ fetch('/api/version', { cache: 'no-store' })
       `<div class="card"><div class="k">ERROR</div><div class="v bad">${esc(e.message)}</div></div>`;
   });
 
-  import { dbFetch } from './js/core/db-token.js';
   // ── TASK TIMELINE (episodic memory /api/db/memory/episodes) ──────────
   const tasksEl = document.getElementById('tasks');
   // source namespace → badge colour (feature/fix/safety…), matching the
