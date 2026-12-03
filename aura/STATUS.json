@@ -1,14 +1,18 @@
 {
-  "generated": "2026-09-21T19:02:05+00:00",
+  "generated": "2026-12-03T19:57:53+00:00",
   "verdict": "RED",
   "asserts": {
-    "pass": 2977,
-    "fail": 32
+    "pass": 3432,
+    "fail": 35
   },
   "failed_suites": [
-    "test-screen-agent(PASS 111   FAIL 1,rc=1)",
-    "test-task-agent(PASS 50   FAIL 2,rc=1)",
-    "test-docgen(PASS 74  FAIL 1,rc=1)",
+    "test-chats(NO RESULT,rc=0)",
+    "test-ask-act(NO RESULT,rc=0)",
+    "test-vision-pick(NO RESULT,rc=0)",
+    "test-intent-doc(NO RESULT,rc=0)",
+    "test-failover(NO RESULT,rc=0)",
+    "test-screen-browser(NO RESULT,rc=0)",
+    "test-memory-sessions(NO RESULT,rc=0)",
     "test-overlay-vdesk(PASS 33  FAIL 1,rc=1)",
     "test-ollama-live(NO RESULT,rc=1)",
     "test-integration(NO RESULT,rc=1)",
