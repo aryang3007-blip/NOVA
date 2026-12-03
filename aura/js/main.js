@@ -929,6 +929,7 @@ class AuraApp {
     $$('button[data-panel]').forEach(btn => {
       btn.addEventListener('click', () => { this.openPanel(btn.dataset.panel); this.audio.sfx('click'); });
     });
+    this.wireWorkspacesMenu();
     this.openPanel('chat');
 
     // ── composer
@@ -3089,6 +3090,40 @@ class AuraApp {
    * deliberately excluded so a gesture can never reveal it.
    * @returns {string[]}
    */
+  /**
+   * Header "workspaces" menu — OSINT, Games, Forge, 3D, AURA Live and the
+   * dev console. These six used to occupy the left dock, which is meant for
+   * the panels you flip between constantly. The pages themselves are
+   * untouched; only the entry points moved.
+   */
+  wireWorkspacesMenu() {
+    const wrap = $('tb-pages');
+    const btn = $('tb-pages-btn');
+    if (!wrap || !btn) return;
+
+    const set = (open) => {
+      wrap.classList.toggle('open', open);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    set(false);
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      set(!wrap.classList.contains('open'));
+      this.audio?.sfx('click');
+    });
+    // Any choice inside closes it — the page navigates, or the panel opens.
+    wrap.querySelectorAll('.tb-page').forEach((item) => {
+      item.addEventListener('click', () => set(false));
+    });
+    document.addEventListener('click', (e) => {
+      if (!wrap.contains(e.target)) set(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') set(false);
+    });
+  }
+
   visiblePanels() {
     return $$('button[data-panel]')
       .map(b => b.dataset.panel)
@@ -3102,8 +3137,22 @@ class AuraApp {
     // 'system' was merged into the OPS panel (now "System Center"). Alias it
     // so existing callers, plugins, tests and muscle memory keep working.
     if (name === 'system') name = 'ops';
+    const prev = this.currentPanel;
     this.currentPanel = name;
-    $$('.panel').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
+    $$('.panel').forEach(p => {
+      const on = p.dataset.panel === name;
+      // Light the outgoing panel for one beat so it fades out instead of
+      // vanishing. Guarded on `prev` so the very first open does not animate
+      // a panel that was never shown.
+      if (!on && prev && p.dataset.panel === prev && p.classList.contains('active')) {
+        p.classList.remove('active');
+        p.classList.add('leaving');
+        setTimeout(() => p.classList.remove('leaving'), 130);
+      } else if (!on) {
+        p.classList.remove('active', 'leaving');
+      }
+      if (on) p.classList.add('active');
+    });
     $$('button[data-panel]').forEach(b => b.classList.toggle('active', b.dataset.panel === name));
     if (name === 'ops') { this.renderSysReadout(); this.commandCenter?.refresh(); }
     if (name === 'devconsole') this.devConsole?.show(); else this.devConsole?.hide();

@@ -1,10 +1,38 @@
 {
- "version": "1.18.2",
- "codename": "Sitemap Motion",
+ "version": "1.19.0",
+ "codename": "Dock Discipline",
  "date": "2026-12-03",
- "assertions": 4620,
+ "assertions": 4656,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.19.0",
+   "codename": "Phase 1 — Dock Discipline",
+   "date": "2026-12-03",
+   "headline": "The left dock now holds only the panels you actually switch between, and the motion is honest: nothing animates properties it has no business animating.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**The dock had ten entries; it now has seven.** OSINT, Games, Forge, 3D Models, AURA Live and the Developer Console were dumped into the same column as Chat and Vision, so a sidebar meant for flipping between panels had turned into a page launcher. The dock is now CHAT · VISION · SYSTEM · STYLE · MIC · WAKE · VOICE."
+    },
+    {
+     "kind": "feature",
+     "text": "**The six moved entries are not deleted.** They live in a header menu behind a ▦ button: same `id`s (`dock-osint`, `dock-live`, …), same `data-flag` hooks, same `data-panel` hook for the dev console. Master Controls visibility, the vision-dwell targets and every existing test keep working untouched. Only the entry points moved.)"
+    },
+    {
+     "kind": "fix",
+     "text": "**The real reason motion felt bad everywhere: 24 bare `transition` declarations.** `transition: .2s` with no property list tells the browser to animate *every* property that differs between two states. On `.dock-btn` that included `font-size` and `letter-spacing`; on `.btn` too; on `.cc-voice-orb span` it included `width`/`height`. Layout properties force a re-layout every frame, which is exactly what stutter is. All 24 now name their properties — colour, border, transform, filter — so the work stays on the compositor."
+    },
+    {
+     "kind": "fix",
+     "text": "**Panel switching cross-fades instead of hard-cutting.** The old rule tore the outgoing panel out of the layout in the same frame the incoming one started a 0.3s slide — one empty frame and no exit. There is now a real `panelOut` for the outgoing panel and a 0.18s `panelIn` for the incoming one, both on `translate3d`/`scale` so neither reflows. Total swap is under 300ms."
+    },
+    {
+     "kind": "test",
+     "text": "**`tests/test-dock-layout.mjs` (19 assertions).** Pins the dock to exactly those seven panels, proves no page link can creep back in, confirms all six moved entries kept their ids/flags/hrefs, and fails the build on any bare `transition: <duration>` reappearing anywhere in `aura.css`. Wired into `run-all.sh`."
+    }
+   ]
+  },
   {
    "version": "1.18.2",
    "codename": "Phase 1 — Sitemap Motion",

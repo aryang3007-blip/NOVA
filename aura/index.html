@@ -106,6 +106,31 @@ try {
            behaviour is unchanged. -->
       <button class="icon-btn" data-panel="gestures" title="Gesture reference"
               aria-label="Gesture reference">✋</button>
+      <!-- Workspaces and the developer console live HERE, not in the left
+           dock. The dock is for the handful of things you switch between all
+           day; opening a whole workspace page is a different kind of action.
+           Same ids and data-flag hooks as before, so Master Controls
+           visibility, the dwell targets and the tests all keep working. -->
+      <div class="tb-pages" id="tb-pages">
+        <button id="tb-pages-btn" class="icon-btn" title="Workspaces and tools"
+                aria-label="Workspaces and tools" aria-expanded="false"
+                aria-controls="tb-pages-menu">▦</button>
+        <div class="tb-pages-menu" id="tb-pages-menu" role="menu" aria-label="Workspaces and tools">
+          <a class="tb-page" href="/osint" id="dock-osint" data-flag="page.osint" role="menuitem">
+            <span class="tb-page-ico">🛰</span><span><b>OSINT</b><em>real-world investigations</em></span></a>
+          <a class="tb-page" href="/games" id="dock-games" data-flag="page.games" role="menuitem">
+            <span class="tb-page-ico">🎮</span><span><b>GAMES</b><em>game studio</em></span></a>
+          <a class="tb-page" href="/forge" id="dock-forge" data-flag="page.games" role="menuitem">
+            <span class="tb-page-ico">🛠</span><span><b>FORGE</b><em>build a game from a description</em></span></a>
+          <a class="tb-page" href="/models" id="dock-models" data-flag="page.models3d" role="menuitem">
+            <span class="tb-page-ico">🧊</span><span><b>3D MODELS</b><em>viewer and library</em></span></a>
+          <a class="tb-page" href="/screen" id="dock-live" data-flag="page.live" role="menuitem">
+            <span class="tb-page-ico">🖵</span><span><b>AURA LIVE</b><em>full screen control</em></span></a>
+          <div class="tb-page-sep"></div>
+          <button class="tb-page" data-panel="devconsole" data-flag="panel.dev" role="menuitem">
+            <span class="tb-page-ico">⌬</span><span><b>DEVELOPER CONSOLE</b><em>how AURA thinks</em></span></button>
+        </div>
+      </div>
       <button id="btn-theme" class="icon-btn" title="Cycle theme (T)" aria-label="Cycle theme">◐</button>
       <button id="btn-ar" class="icon-btn" title="Toggle AR mode" aria-label="Toggle AR mode">◈</button>
       <button id="btn-settings" class="icon-btn" title="Settings (,)" aria-label="Open settings">⚙</button>
@@ -119,29 +144,6 @@ try {
     </button>
     <button class="dock-btn" data-panel="vision" data-flag="panel.vision" title="Vision &amp; gestures" aria-label="Vision panel">
       <span class="dock-ico">👁</span><span class="dock-lbl">VISION</span>
-    </button>
-    <a class="dock-btn" href="/screen" id="dock-live" data-flag="page.live"
-       title="AURA Live — full screen control page" aria-label="AURA Live">
-      <span class="dock-ico">🖵</span><span class="dock-lbl">LIVE</span>
-    </a>
-    <a class="dock-btn" href="/osint" id="dock-osint" data-flag="page.osint"
-       title="OSINT — real-world investigations" aria-label="OSINT workspace">
-      <span class="dock-ico">🛰</span><span class="dock-lbl">OSINT</span>
-    </a>
-    <a class="dock-btn" href="/games" id="dock-games" data-flag="page.games"
-      title="Game Studio" aria-label="Game Studio">
-      <span class="dock-ico">🎮</span><span class="dock-lbl">GAMES</span>
-    </a>
-    <a class="dock-btn" href="/forge" id="dock-forge" data-flag="page.games"
-      title="Game Forge — build a real game from a description" aria-label="Game Forge">
-      <span class="dock-ico">🛠</span><span class="dock-lbl">FORGE</span>
-    </a>
-    <a class="dock-btn" href="/models" id="dock-models" data-flag="page.models3d"
-      title="3D Models" aria-label="3D Models">
-      <span class="dock-ico">🧊</span><span class="dock-lbl">3D</span>
-    </a>
-    <button class="dock-btn" data-panel="devconsole" data-flag="panel.dev" title="Developer console — how AURA thinks" aria-label="Developer console">
-      <span class="dock-ico">⌬</span><span class="dock-lbl">DEV</span>
     </button>
     <button class="dock-btn" data-panel="ops" data-flag="panel.system" title="System center — telemetry, memory, diagnostics" aria-label="System center">
       <span class="dock-ico">◈</span><span class="dock-lbl">SYSTEM</span>

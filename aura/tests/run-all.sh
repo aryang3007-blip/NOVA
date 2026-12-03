@@ -77,6 +77,7 @@ done
 
 run test-module-parse node --experimental-vm-modules tests/test-module-parse.mjs
 run test-sitemap-animation node tests/test-sitemap-animation.mjs
+run test-dock-layout node tests/test-dock-layout.mjs
 
 PORT=8000
 if ! curl -s -o /dev/null --max-time 2 "http://localhost:$PORT/"; then
