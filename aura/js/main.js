@@ -929,7 +929,6 @@ class AuraApp {
     $$('button[data-panel]').forEach(btn => {
       btn.addEventListener('click', () => { this.openPanel(btn.dataset.panel); this.audio.sfx('click'); });
     });
-    this.wireWorkspacesMenu();
     this.openPanel('chat');
 
     // ── composer
@@ -2466,8 +2465,9 @@ class AuraApp {
     const el = $('tg-auralive');
     if (!el) return;
     const apply = (on) => {
-      const link = $('dock-live');
-      if (link) link.hidden = !on;
+      // The dock entry is gone (AURA Live now lives behind /screen and the
+      // command palette), so this only keeps the setting and the badge in
+      // sync. The page itself is untouched and still reachable.
       const badge = $('live-badge');
       if (badge) badge.textContent = on ? 'ON' : 'HIDDEN';
       /** @type {HTMLInputElement} */ (el).checked = on;
@@ -3090,40 +3090,6 @@ class AuraApp {
    * deliberately excluded so a gesture can never reveal it.
    * @returns {string[]}
    */
-  /**
-   * Header "workspaces" menu — OSINT, Games, Forge, 3D, AURA Live and the
-   * dev console. These six used to occupy the left dock, which is meant for
-   * the panels you flip between constantly. The pages themselves are
-   * untouched; only the entry points moved.
-   */
-  wireWorkspacesMenu() {
-    const wrap = $('tb-pages');
-    const btn = $('tb-pages-btn');
-    if (!wrap || !btn) return;
-
-    const set = (open) => {
-      wrap.classList.toggle('open', open);
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    };
-    set(false);
-
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      set(!wrap.classList.contains('open'));
-      this.audio?.sfx('click');
-    });
-    // Any choice inside closes it — the page navigates, or the panel opens.
-    wrap.querySelectorAll('.tb-page').forEach((item) => {
-      item.addEventListener('click', () => set(false));
-    });
-    document.addEventListener('click', (e) => {
-      if (!wrap.contains(e.target)) set(false);
-    });
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') set(false);
-    });
-  }
-
   visiblePanels() {
     return $$('button[data-panel]')
       .map(b => b.dataset.panel)

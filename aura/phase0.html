@@ -137,9 +137,57 @@
     body{background:#fff} .wrap{max-width:none} .intro{columns:1}
     .rel{break-inside:avoid}
   }
+
+  /* ═══════════ THE READING THREAD ═══════════
+     A vertical rule down the left margin that draws itself as you scroll,
+     with a marker that rides the tip. Editorial, not HUD: same hairline
+     weight as the rest of the page, ink-coloured, no glow. */
+  .thread {
+    position: fixed; left: max(14px, env(safe-area-inset-left)); top: 0; bottom: 0;
+    width: 2px; z-index: 40; pointer-events: none;
+    background: rgba(28, 24, 18, .10);
+  }
+  .thread-fill {
+    position: absolute; left: 0; top: 0; width: 100%; height: 0;
+    background: var(--ink, #1c1812);
+    /* a touch of overshoot so it glides rather than steps */
+    transition: height .08s linear;
+  }
+  .thread-tip {
+    position: absolute; left: 50%; top: 0; width: 9px; height: 9px;
+    margin-left: -4.5px; margin-top: -4.5px; border-radius: 50%;
+    background: var(--ink, #1c1812);
+    box-shadow: 0 0 0 4px rgba(255, 253, 248, .9);
+    transition: top .08s linear;
+  }
+  /* The tip label: which era you are currently inside. */
+  .thread-era {
+    position: absolute; left: 18px; top: 0;
+    font-family: var(--mono, ui-monospace, monospace);
+    font-size: .54rem; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--ink-soft, #6b6152); white-space: nowrap;
+    opacity: 0; transition: opacity .25s ease, top .08s linear;
+  }
+  .thread-era.on { opacity: 1; }
+
+  @media (max-width: 720px) {
+    .thread { left: 4px; }
+    .thread-era { display: none; }
+  }
+  @media print {
+    .thread { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .thread-fill, .thread-tip, .thread-era { transition: none; }
+  }
 </style>
 </head>
 <body>
+<div class="thread" aria-hidden="true">
+  <div class="thread-fill" id="thread-fill"></div>
+  <div class="thread-tip" id="thread-tip"></div>
+  <div class="thread-era" id="thread-era"></div>
+</div>
 <div class="wrap">
 
   <header class="mast">
@@ -573,5 +621,60 @@
   </footer>
 
 </div>
+
+<script>
+/* Reading thread. Draws the left margin rule down to wherever you have read
+   to, and names the era you are currently inside. Pure scroll maths — no
+   layout thrash: it only ever writes two transforms/tops, both composited. */
+(function () {
+  const fill = document.getElementById('thread-fill');
+  const tip  = document.getElementById('thread-tip');
+  const era  = document.getElementById('thread-era');
+  if (!fill || !tip) return;
+
+  // Every era divider, in document order, becomes a labelled milestone.
+  const marks = Array.from(document.querySelectorAll('.era'))
+    .map(el => ({ el, label: (el.textContent || '').trim() }))
+    .filter(m => m.label);
+
+  let ticking = false;
+
+  function paint() {
+    ticking = false;
+    const doc = document.documentElement;
+    const max = Math.max(1, doc.scrollHeight - window.innerHeight);
+    const y = Math.min(max, Math.max(0, window.scrollY || doc.scrollTop || 0));
+    const pct = y / max;
+
+    fill.style.height = (pct * 100) + '%';
+    tip.style.top = (pct * 100) + '%';
+
+    // Which era is nearest above the reading line?
+    const line = y + window.innerHeight * 0.28;
+    let current = null;
+    for (const m of marks) {
+      if (m.el.getBoundingClientRect().top + y <= line) current = m;
+      else break;
+    }
+    if (current) {
+      era.textContent = current.label;
+      era.classList.add('on');
+      era.style.top = (pct * 100) + '%';
+    } else {
+      era.classList.remove('on');
+    }
+  }
+
+  function onScroll() {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(paint);
+  }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  paint();
+})();
+</script>
 </body>
 </html>

@@ -42,26 +42,19 @@ ok(`dock is exactly ${WANT.join(', ')}`,
   JSON.stringify(labels) === JSON.stringify(WANT), `got ${JSON.stringify(labels)}`);
 ok('no page links (<a>) left in the dock', !/\bhref=/.test(dockHtml));
 
-/* ── 2. nothing was deleted, only moved ────────────────────────────────── */
-console.log('\n\x1b[36m▸ Pages moved to the header, not removed\x1b[0m');
-const MOVED = [
-  ['osint', 'dock-osint', 'page.osint', '/osint'],
-  ['games', 'dock-games', 'page.games', '/games'],
-  ['forge', 'dock-forge', 'page.games', '/forge'],
-  ['models3d', 'dock-models', 'page.models3d', '/models'],
-  ['live', 'dock-live', 'page.live', '/screen'],
-];
-for (const [what, id, flag, href] of MOVED) {
-  ok(`${what}: id + data-flag + href all intact`,
-    html.includes(`id="${id}"`) && html.includes(`data-flag="${flag}"`) &&
-    html.includes(`href="${href}"`));
+/* ── 2. the pages themselves still exist ──────────────────────────────── */
+console.log('\n\x1b[36m▸ Pages still exist, entry points removed on purpose\x1b[0m');
+const { existsSync } = await import('node:fs');
+for (const [what, file] of [
+  ['osint', 'osint.html'], ['games', 'games.html'],
+  ['forge', 'forge.html'], ['models', 'models.html'], ['live', 'live.html'],
+]) {
+  ok(`${what}: page file intact`, existsSync(path.join(root, file)));
 }
-ok('developer console keeps its data-panel hook',
-  html.includes('data-panel="devconsole"'));
-ok('header menu container exists', html.includes('id="tb-pages-menu"'));
-ok('menu button is a real disclosure (aria-expanded + aria-controls)',
-  /id="tb-pages-btn"[\s\S]{0,200}aria-expanded=/.test(html) &&
-  html.includes('aria-controls="tb-pages-menu"'));
+for (const id of ['dock-osint', 'dock-games', 'dock-forge', 'dock-models', 'dock-live']) {
+  ok(`${id} removed from the home page`, !html.includes(`id="${id}"`));
+}
+ok('no workspaces menu either', !html.includes('tb-pages'));
 
 /* ── 3. no bare transitions anywhere in aura.css ───────────────────────── */
 console.log('\n\x1b[36m▸ Every transition names its properties\x1b[0m');

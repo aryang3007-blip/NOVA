@@ -874,9 +874,10 @@ ok("controls page calls only the safe flags API",
    "/api/db/flags" in _ctrl and "exec(" not in _ctrl)
 ok("controls page has RESET ALL (never stuck off)",
    "flags/reset" in _ctrl)
+_idx = open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
 ok("index.html hides nav from flags (data-flag wiring)",
-   'data-flag="page.live"' in open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
-   and 'data-flag="ui.keys"' in open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read())
+   _idx.count('data-flag="panel.') >= 7          # every dock panel is flag-wired
+   and 'data-flag="ui.keys"' in _idx)            # settings sections too
 try:
     from persistence import feature_flags as _ff
     _ff.reset()
@@ -901,9 +902,11 @@ ok("osint assets exist (js + css + d.ts)",
    and os.path.isfile(os.path.join(_UI_DIR, "css", "osint.css"))
    and os.path.isfile(os.path.join(_UI_DIR, "types", "osint.d.ts")))
 _index_src = open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
-ok("osint dock entry is flag-wired",
-   'data-flag="page.osint"' in _index_src and 'dock-osint' in _index_src
-   and 'href="/osint"' in _index_src)
+# The dock entry was removed on purpose: the dock is panels, not pages.
+# The page must still exist and still be routed.
+ok("osint page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "osint.html"))
+   and 'dock-osint' not in _index_src)
 _serve_src = open(os.path.join(_UI_DIR, "server", "serve.py"), encoding="utf-8").read()
 ok("serve.py routes /osint behind page.osint",
    '"/osint"' in _serve_src and '_feature_on("page.osint")' in _serve_src)
@@ -962,9 +965,9 @@ ok("games preview iframe is sandboxed",
 ok("games assets exist (js + css)",
    os.path.isfile(os.path.join(_UI_DIR, "js", "games.js"))
    and os.path.isfile(os.path.join(_UI_DIR, "css", "games.css")))
-ok("games dock entry is flag-wired",
-   'data-flag="page.games"' in _index_src and 'dock-games' in _index_src
-   and 'href="/games"' in _index_src)
+ok("games page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "games.html"))
+   and 'dock-games' not in _index_src)
 ok("serve.py routes /games behind page.games",
    '"/games"' in _serve_src and '_feature_on("page.games")' in _serve_src)
 ok("serve.py serves play + redirect routes",
@@ -1048,9 +1051,9 @@ ok("models assets exist (js + css + vendored loader)",
    os.path.isfile(os.path.join(_UI_DIR, "js", "models3d.js"))
    and os.path.isfile(os.path.join(_UI_DIR, "css", "models3d.css"))
    and os.path.isfile(os.path.join(_UI_DIR, "vendor", "loaders", "GLTFLoader.js")))
-ok("models dock entry is flag-wired",
-   'data-flag="page.models3d"' in _index_src and 'dock-models' in _index_src
-   and 'href="/models"' in _index_src)
+ok("models page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "models.html"))
+   and 'dock-models' not in _index_src)
 ok("serve.py routes /models behind page.models3d",
    '"/models"' in _serve_src and '_feature_on("page.models3d")' in _serve_src)
 ok("serve.py serves model files (guarded)",
