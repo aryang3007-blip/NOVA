@@ -225,6 +225,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ".wasm": "application/wasm", ".json": "application/json",
         ".css": "text/css", ".svg": "image/svg+xml",
         ".task": "application/octet-stream", ".tflite": "application/octet-stream",
+        # Avatar / model assets. A dropped-in VRM or GLB must arrive with the
+        # right type or GLTFLoader and the browser both refuse it.
+        ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+        ".vrm": "model/gltf-binary", ".bin": "application/octet-stream",
+        ".hdr": "image/vnd.radiance", ".ktx2": "image/ktx2",
     }
 
     def __init__(self, *a, **kw):

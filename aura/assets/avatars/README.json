@@ -1,0 +1,4 @@
+{
+ "__comment": "Drop .glb/.vrm/.gltf avatar files here. NOVA serves this folder as-is; set avatarProvider=gltf and avatarModelUrl=/assets/avatars/<file>.",
+ "files": []
+}
