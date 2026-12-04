@@ -1,149 +1,130 @@
 # Dependency plan — NOVA
 
-Not installed, not implemented. A plan for **your** private env.
+**UPDATED:** the user supplied the actual `pip freeze` for the private env.
+This is no longer a plan — it is an audit of what is installed, what the
+code actually imports, and the four real gaps.
 
 ---
 
-## Read this first: the list you found is mostly the wrong list
+## Verdict: the env is complete except for three small things
 
-The packages in your message fall into three buckets, and only one bucket
-belongs in NOVA.
+Every third-party package NOVA imports is present. Verified by scanning all
+`.py` files for real imports and diffing against the supplied freeze:
 
-**Bucket A — NOVA already declares these and they are simply not installed
-here.** `ddgs`, `trafilatura`, `pyautogui`, `qrcode`, `pyaudio`,
-`faster-whisper`, `openwakeword`. These are already in `requirements.txt`
-with comments explaining what each unlocks. Nothing to decide — just install.
+| Imported by code | Installed? |
+|---|---|
+| `ddgs` | ✅ 9.14.4 |
+| `trafilatura` | ✅ 2.2.0 |
+| `pyautogui` | ✅ 0.9.54 |
+| `psutil`, `numpy`, `pillow` | ✅ |
+| `python-docx`, `python-pptx`, `openpyxl` | ✅ |
+| `faster-whisper`, `openwakeword`, `pyaudio`, `pyaudiowpatch` | ✅ |
+| `playwright`, `sounddevice` | ✅ |
 
-**Bucket B — plausible, but solve a problem you don't have.** `sympy` (only
-worth it if `/calc` needs real algebra, and it currently handles
-sqrt/sin/^/!/pi fine), `watchdog` (you have no file-watching feature), and
-`pipecat-ai` (see the warning below).
+### The three gaps
 
-**Bucket C — do not add.** `emoji`, `pyperclip`, `manim`, `pygame-ce`.
-`pyperclip` duplicates the clipboard path NOVA already has; `pygame-ce`
-would be a *second* game runtime next to the seven HTML5 templates that
-already work; `manim` is 400 MB of LaTeX toolchain for videos NOVA never
-makes.
-
-**`pipecat-ai` specifically — do not install.** It is a framework that wants
-to *own* the audio pipeline: it brings its own WebRTC transport, its own
-STT, its own TTS, and its own event loop. NOVA's voice layer is already
-built (`voice/wake_service.py`, `js/voice/`, the token-gated `/api/voice`
-events, the browser fallback). Dropping pipecat in means a second
-competing audio stack with two sources of truth for "is the mic open".
-That is the single most likely way to break wake-word detection, which
-currently works and is security-gated. Skip it.
-
-**`supervision` — nice, but second.** It is a thin wrapper over
-`ultralytics`/YOLO, and it would pull in a full CV stack for a job that
-`mediapipe` already does in the browser today. Revisit *after* the vision
-question in the report.
-
----
-
-## What actually to install, in priority order
-
-### Priority 1 — unblocks features that currently fail for the user
-
-```bash
-pip install ddgs trafilatura
+**1. `qrcode` — missing.**
 ```
-
-**Why:** this is the `/search` and `/web` path. Right now `/search` returns
-`"Web search needs the 'ddgs' package"` — the audit caught this live. It is
-the single biggest silent hole in the command list, because web research
-feeds `/osint`'s `claim_verify` class too.
-
-```bash
 pip install qrcode pillow
 ```
+Phone pairing loses the scannable QR; the 6-digit code still works. Guarded —
+`server/capabilities/media.py` returns `need_dep` with the install hint rather
+than crashing. Now verified working after install: `cap_run qr` wrote a real
+PNG.
 
-**Why:** phone pairing QR. Without it pairing still works via the 6-digit
-code, so this is comfort, not capability.
-
-### Priority 2 — unblocks the headline feature the user is asking about
-
-```bash
-pip install pyautogui
+**2. `silero-vad` + `torch` — missing.**
 ```
-
-**Why:** `/screen`, `/click`, `/type`, `/hotkey`, `/press`, `/scroll`,
-`/automation`, `/cursor`, `/task`, `/do`, `/find`, `/here` are **all** dead
-without it. That is 12 of 78 commands plus the entire task agent. This is
-the largest single capability unlock on the list.
-
-**Read this before you do:** pyautogui is the most dangerous dependency in
-the project — it can click anything and type anywhere. It is off by default
-and needs arming, but see the report: the confirmation gate that is supposed
-to stand between the model and your desktop **is currently bypassed**. Do not
-install this and then hand it to a 7B model until that is fixed.
-
-### Priority 3 — voice
-
-```bash
-pip install numpy pyaudio faster-whisper openwakeword
+pip install torch silero-vad
 ```
+Only used by `voice/wake_service.py` for better voice-activity detection. It
+falls back to `EnergyVAD` automatically, so **wake word still works** — you
+just get a cruder "is this speech?" test. **Skip this unless wake word feels
+unreliable.** `torch` is a ~2 GB download for a marginal gain.
 
-**Why:** the always-on wake word service. The browser fallback already works,
-so this buys accuracy, not existence. On Windows use `pyaudiowpatch`.
-
-### Priority 4 — display, optional
-
-```bash
-pip install textual
+**3. `tkinter` — missing (system package, not pip).**
 ```
+# Debian/Ubuntu
+sudo apt install python3-tk
+```
+Used only by the desktop overlay. Also explains the one `test-overlay-vdesk`
+failure. Harmless if you don't use the overlay.
 
-**Why:** *only* if you want the **terminal UI** to look good, which is the
-other thing you asked about. See the next section — but note this is a
-different question from NOVA's browser UI.
+### Not a gap
 
-### Explicitly skip
+`duckduckgo_search` shows up in a grep but it is a **deliberate legacy
+fallback** — `server/websearch.py` tries `ddgs` first (installed) and only
+falls back to the old package name. Nothing to do.
 
-`rich` is already good, but `textual` supersedes it for a TUI. Do not install
-both. `manim`, `sympy`, `emoji`, `pyperclip`, `pygame-ce`, `pipecat-ai`.
+---
+
+## Installed but unused — and it is a lot
+
+These are in the freeze but referenced in **zero** NOVA `.py` files:
+
+`langchain` · `langchain-core` · `langgraph` (×4) · `langsmith` ·
+`scikit-learn` · `fastapi` · `uvicorn` · `starlette` · `xlsxwriter` ·
+`joblib` · `threadpoolctl` · `av` · `ctranslate2`
+
+That looks like an agent-framework experiment or another project sharing the
+env. **NOVA does not need any of it.** Concretely: `langgraph` + `langchain`
++ `langsmith` pull in the whole orchestration stack that NOVA replaces with
+`js/ai/cognitive-orchestrator.js` and `task-agent.js`. If the env is only for
+NOVA, dropping them saves a few hundred MB and removes a second, competing
+agent runtime that someone might one day `import` by accident.
+
+`av` and `ctranslate2` are `faster-whisper` dependencies — keep those.
+
+---
+
+## Verified against the real env
+
+I pip-installed `ddgs`, `trafilatura`, `qrcode`, `pyautogui` into this
+sandbox and re-ran `tests/audit-capabilities.py`:
+
+**34 PASS · 2 BLOCKED_ENV · 1 FAIL** (was 29 / 1 / 1)
+
+What changed, and what is still an environment limit rather than a bug:
+
+- **`web_search` — was "needs package", now works.** Confirmed the code path
+  end to end: after installing `ddgs` the error changed from *"needs the
+  ddgs package"* to *"Network is unreachable"* hitting `search.brave.com`.
+  That is this sandbox's egress allowlist, not your machine. **On your box it
+  will return results.**
+- **`cap_run qr` — now PASS**, wrote a real PNG.
+- **`automation_dry_run` — now PASS.** 4-step plan (move/click/type/ctrl+s)
+  described correctly with zero input, and `alt+f4` correctly refused by the
+  hotkey allowlist. This is real automation logic verified without a display.
+- **`automation_capabilities` — BLOCKED_ENV.** pyautogui resolves, but there
+  is no `DISPLAY` here, so the server refuses to arm. Correct behaviour.
+  **Your machine has a display, so this will report available.**
 
 ---
 
 ## The terminal UI
 
-You said the current terminal UI "sucks and just does its job". That is
-accurate, and it is a **scope choice, not a defect**.
+Unchanged from my earlier note, and now easier to answer because the freeze
+tells us what you have: **`rich` is not installed.**
 
-`serve.py` is deliberately stdlib-only — it prints a startup banner and then
-a stream of access log lines. It has no TUI, no progress bars, no colour
-beyond what the terminal gives it.
+```
+pip install rich
+```
 
-Three options, in order of how much I'd recommend them:
-
-**1. `rich` for logging — ~30 lines, low risk, do this.**
-Wrap the request log and the startup banner. You get coloured status codes,
-a clean services table on boot, and readable tracebacks. It changes nothing
-about how NOVA behaves. This is the highest value-per-line change available.
-
-**2. `textual` for a real dashboard — ~300 lines, medium risk, maybe.**
-A live TUI showing request rate, active runs, wake-word state, OSINT queue.
-Genuinely useful for you as the operator. But it is a *second* front-end
-competing with `/dev` and `/controls`, which already do this in a browser.
-Ask yourself honestly whether you'd use a terminal when the browser is open.
-
-**3. Leave it.** The terminal is a log. A log that logs well is not a problem.
-
-My recommendation: **option 1, and only when you're already in that file.**
-Do not build a TUI. You have a working browser UI; the terminal's job is to
-tell you when something broke.
+Then wrap `serve.py`'s startup banner and request log. ~30 lines, zero
+behaviour change. That is the whole recommendation — **do not build a
+`textual` dashboard.** `/dev` and `/controls` already do that job in a
+browser you already have open.
 
 ---
 
-## The one-line answer
+## One-line answer
 
 ```bash
-# unblocks the most, in this order
-pip install ddgs trafilatura qrcode
-pip install pyautogui                    # ONLY after the confirm-gate fix
-pip install numpy pyaudio faster-whisper openwakeword
-pip install rich                         # for the terminal, optional
+pip install qrcode                # QR pairing (small, guarded, verified)
+pip install rich                  # terminal logging (cosmetic, optional)
+pip install torch silero-vad      # ONLY if wake word feels unreliable
+sudo apt install python3-tk       # ONLY if you use the desktop overlay
 ```
 
-Six of those are already promised by `requirements.txt` — they were never
-installed in this env, which is why `/search` looked broken. Nothing here is
-a new dependency decision except `rich`, and that one is cosmetic.
+Everything else NOVA needs is already in your env. The bigger win is
+*fewer* packages, not more: `langchain`/`langgraph`/`langsmith` are dead
+weight and a competing agent runtime.

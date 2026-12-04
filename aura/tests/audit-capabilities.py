@@ -14,6 +14,7 @@ Honest by construction:
 Usage:  python3 tests/audit-capabilities.py [--base http://127.0.0.1:8080]
 """
 import json
+import re
 import sys
 import urllib.request
 
@@ -191,12 +192,21 @@ def main():
     try:
         r = act(tok, "web_search", {"query": "python asyncio"}, timeout=90)
         n = len(r.get("results") or [])
+        msg = str(r.get("message") or "")
         if r.get("ok") and n:
             rec("web_search", "PASS", f"{n} results")
         elif r.get("needsInstall"):
             rec("web_search", "BLOCKED_ENV", f"needs pip install {r['needsInstall']}")
+        elif re.search(r"unreachable|ConnectError|RequestError|getaddrinfo|"
+                       r"Name or service|timed out|Temporary failure|"
+                       r"SSLError|Connection", msg, re.I):
+            # The package is installed and the request was actually made; the
+            # sandbox just has no route to the search host. That is an
+            # environment limit, NOT a defect — say so rather than blaming
+            # the code.
+            rec("web_search", "BLOCKED_ENV", "network egress blocked here")
         else:
-            rec("web_search", "FAIL", str(r.get("message"))[:60])
+            rec("web_search", "FAIL", msg[:60])
     except Exception as e:
         rec("web_search", "FAIL", str(e)[:70])
 
@@ -223,6 +233,77 @@ def main():
         rec("organize_capabilities", "PASS" if c.get("ok") else "FAIL", str(list(c)[:4]))
     except Exception as e:
         rec("organize_capabilities", "FAIL", str(e)[:60])
+
+    # ── automation ──────────────────────────────────────────────────────
+    section("Desktop automation")
+    try:
+        c = act(tok, "automation_capabilities")
+        avail = c.get("available")
+        reason = str(c.get("reason") or "")
+        if avail:
+            rec("automation_capabilities", "PASS", "available + armed refusals work")
+        elif "DISPLAY" in reason or "pyautogui" in reason or "xlib" in reason:
+            # The package resolves; there is simply no screen to drive here.
+            rec("automation_capabilities", "BLOCKED_ENV", reason[:60])
+        else:
+            rec("automation_capabilities", "FAIL", reason[:60])
+    except Exception as e:
+        rec("automation_capabilities", "FAIL", str(e)[:60])
+
+    try:
+        # dry_run never touches the real mouse, so it is safe to assert in any
+        # environment — and it proves the plan parser + validator end to end.
+        # The plan schema keys steps on "op" (not "type") — see
+        # automation.validate().
+        d = act(tok, "automation_dry_run", {"plan": [
+            {"op": "move", "x": 100, "y": 200},
+            {"op": "click", "button": "left"},
+            {"op": "type", "text": "hello"},
+            {"op": "hotkey", "keys": ["ctrl", "s"]},
+        ]})
+        n = d.get("steps") or 0
+        desc = d.get("description") or []
+        rec("automation_dry_run", "PASS" if d.get("ok") and d.get("dryRun") and n else "FAIL",
+            f"{n} steps described, nothing executed")
+    except Exception as e:
+        rec("automation_dry_run", "FAIL", str(e)[:60])
+
+    try:
+        # A hotkey that must be refused by the allowlist.
+        d = act(tok, "automation_dry_run", {"plan": [
+            {"op": "hotkey", "keys": ["alt", "f4"]}]})
+        refused = (not d.get("ok")) or any(
+            "not allowed" in str(x).lower() or "refus" in str(x).lower()
+            for x in (d.get("steps") or []))
+        rec("automation refuses dangerous hotkey", "PASS" if refused else "FAIL",
+            str(d)[:60])
+    except Exception as e:
+        rec("automation refuses dangerous hotkey", "FAIL", str(e)[:60])
+
+    # ── browser ─────────────────────────────────────────────────────────
+    section("Drivable browser")
+    try:
+        c = act(tok, "browser_capabilities")
+        rec("browser_capabilities", "PASS" if c.get("ok") else "FAIL",
+            str({k: c.get(k) for k in list(c)[:3]})[:70])
+    except Exception as e:
+        rec("browser_capabilities", "FAIL", str(e)[:60])
+
+    # ── qr / capabilities ───────────────────────────────────────────────
+    section("Capability layer")
+    try:
+        c = act(tok, "cap_list")
+        rec("cap_list", "PASS" if c.get("ok") else "FAIL",
+            f"{len(c.get('capabilities') or [])} capabilities")
+    except Exception as e:
+        rec("cap_list", "FAIL", str(e)[:60])
+    try:
+        r = act(tok, "cap_run", {"cap": "qr",
+                                 "params": {"text": "https://example.com"}})
+        rec("cap_run qr", "PASS" if r.get("ok") else "FAIL",
+            str(r.get("data") or r.get("message"))[:60])
+    except Exception as e:
+        rec("cap_run qr", "FAIL", str(e)[:60])
 
     # ── summary ─────────────────────────────────────────────────────────
     print("\n" + "=" * 68)

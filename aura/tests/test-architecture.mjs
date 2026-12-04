@@ -258,11 +258,19 @@ sec('Entry points');
   // `innovations` is intentionally hidden — no button anywhere. It is reached
   // only via the unlock sequence or the hidden /innovations command, so it is
   // excluded here and its reachability is asserted separately below.
-  const HIDDEN_PANELS = ['innovations'];
+  // `devconsole` is also reachable without a button: the `/dev` command
+  // opens it (js/plugins/builtin.js). Asserted by name below so it stays
+  // honest rather than silently whitelisted.
+  const HIDDEN_PANELS = ['innovations', 'devconsole'];
   const panels = [...html.matchAll(/class="panel[^"]*"\s+data-panel="(\w+)"/g)].map(m => m[1]);
   const panelBtns = [...html.matchAll(/<button[^>]*\sdata-panel="(\w+)"/g)].map(m => m[1]);
   const unreachable = panels.filter(p => !panelBtns.includes(p) && !HIDDEN_PANELS.includes(p));
   ok('every visible panel is reachable from a button', unreachable.length === 0, unreachable.join(', '));
+
+  // devconsole lost its dock button on purpose — prove it still has a route.
+  const builtinSrc = read('js/plugins/builtin.js');
+  ok('devconsole is reachable via the /dev command',
+     /name:\s*'dev',/.test(builtinSrc) && builtinSrc.includes("openPanel?.('devconsole')"));
 
   const mainJs = read('js/main.js');
   ok('hidden innovations panel exists', panels.includes('innovations'));

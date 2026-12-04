@@ -13,6 +13,9 @@ from urllib.parse import urlparse
 
 # ── sitemap ───────────────────────────────────────────────────────────
 # Canonical in-app pages. flag=None means always on.
+# The sitemap deliberately does NOT list /dev: you are already reading it,
+# so a link to itself is noise. It does list /phase0, /controls and every
+# workspace page.
 PAGES = (
     {"path": "/", "label": "Home", "icon": "\U0001F3E0", "flag": None},
     {"path": "/screen", "label": "Screen", "icon": "\U0001F5B5",
@@ -23,8 +26,6 @@ PAGES = (
      "flag": None},
     {"path": "/db", "label": "Database", "icon": "\U0001F5C4",
      "flag": "page.db"},
-    {"path": "/dev", "label": "Dev / releases", "icon": "\U0001F4DF",
-     "flag": None},
     {"path": "/osint", "label": "OSINT workspace", "icon": "\U0001F6F0",
      "flag": "page.osint"},
     {"path": "/games", "label": "Game Studio", "icon": "\U0001F3AE",

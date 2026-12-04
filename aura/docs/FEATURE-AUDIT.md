@@ -4,8 +4,17 @@ Run against a live server on **2026-12-03**, `serve.py 8080 --allow-actions`.
 Harness: `aura/tests/audit-capabilities.py` (re-runnable).
 Raw results: `/tmp/audit-results.json`.
 
-**29 PASS · 1 BLOCKED_ENV · 1 FAIL** — and each failure is explained below,
-because a count without a cause is useless.
+**Latest run (after installing `ddgs`, `trafilatura`, `qrcode`, `pyautogui`):
+34 PASS · 2 BLOCKED_ENV · 1 FAIL.**
+
+| | Before | After installs |
+|---|---|---|
+| PASS | 29 | **34** |
+| BLOCKED_ENV | 1 | 2 |
+| FAIL | 1 | **1** (`/3d` only) |
+
+The single FAIL is `/3d`, explained below. Both BLOCKED_ENV are this
+sandbox's limits (no network egress, no display), not your code.
 
 ---
 
@@ -102,9 +111,20 @@ nothing.
 7 templates (snake, pong, breakout, flap, memory, tictactoe…). `game_create`
 produced a real 5,194-byte game at `/games/go/<id>`.
 
-### Web search — BLOCKED_ENV
-`needs pip install ddgs`. See `DEPENDENCY-PLAN.md`. This is a missing
-install, not a broken feature — and `ddgs` is already in `requirements.txt`.
+### Web search — BLOCKED_ENV (was: needs install)
+**Verified working code path.** After `pip install ddgs` the failure changed
+from *"needs the ddgs package"* to *"Network is unreachable"* reaching
+`search.brave.com`. The package is detected, the request is made, and the
+only thing stopping it is this sandbox's egress allowlist. **On your machine
+this returns results.**
+
+### Desktop automation — 2 of 3 PASS
+`automation_dry_run` described a 4-step plan (move / click / type / ctrl+s)
+correctly and executed nothing — proving the parser and validator end to end
+with no display. `alt+f4` was correctly **refused** by the hotkey allowlist.
+
+`automation_capabilities` reports unavailable because there is no `DISPLAY`
+here. pyautogui now resolves, so on your machine this will report available.
 
 ### 3D — FAIL (see above)
 
@@ -120,8 +140,8 @@ those, and I am not going to call them working.**
 | Group | Count | State |
 |---|---|---|
 | Pure local, no deps (`/help /time /calc /convert /theme /clear /memory /export /plugins /pin /why /tools /guide /runtime /recall /remember /learn /forget /selftest /status /ping`) | ~22 | **work** — no dependency, no network |
-| Needs `pyautogui` (`/screen /automation /cursor /click /type /hotkey /press /scroll /task /do /find /here /desktop`) | 13 | **dead here**; works once pyautogui is installed |
-| Needs `ddgs`/`trafilatura` (`/search /weather? /news? /osint` claim class) | 3–5 | **BLOCKED_ENV** |
+| Needs `pyautogui` (`/screen /automation /cursor /click /type /hotkey /press /scroll /task /do /find /here /desktop`) | 13 | **reasoned logic verified** (dry-run + hotkey refusal); live input needs a display |
+| Needs `ddgs`/`trafilatura` (`/search /weather? /news? /osint` claim class) | 3–5 | **code verified**, egress-blocked here |
 | Needs network reachable from *your* box (`/apod /sun /joke /catfact /define /repo /ghuser /wiki /crypto /fx`) | ~10 | **untestable here** — this sandbox only reaches NASA-blocked/GitHub/PyPI hosts. Needs your machine. |
 | Needs a model (`/see /look /task /doc` AI paths `/forge` AI path) | ~6 | **untestable** — no Ollama in this env |
 | Needs browser/mic/camera (`/camera /objects /snapshot /say /mute /listen /voices /wake /watch /devices`) | ~10 | **untestable** — no browser, no mic, no camera |

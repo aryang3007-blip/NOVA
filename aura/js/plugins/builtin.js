@@ -80,6 +80,18 @@ export function registerBuiltins(registry, ctx) {
   registry.register({
     id: 'ping', name: 'Ping', description: 'Round-trip latency and subsystem health.',
     commands: [{
+      name: 'dev', aliases: ['devconsole', 'trace'], usage: '/dev',
+      help: 'Developer console — how AURA is thinking',
+      run: async (args, c) => {
+        // The dock entry for this panel is gone (the dock is panels people
+        // use constantly; this one is for debugging). /dev is the way in.
+        c?.ui?.openPanel?.('devconsole');
+        return '⌬ **Developer console opened.** Every routing decision, tool '
+          + 'call and model hop is traced here — use the panel on the left, '
+          + 'or run `/why <message>` to see how one message would be routed.';
+      },
+    },
+    {
       name: 'ping', aliases: ['health'], usage: '/ping',
       help: 'Server round-trip latency + subsystem health',
       run: async () => {
