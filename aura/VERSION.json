@@ -1,10 +1,46 @@
 {
- "version": "1.19.0",
+ "version": "1.19.1",
  "codename": "Dock Discipline",
  "date": "2026-12-03",
  "assertions": 4656,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.19.1",
+   "codename": "Phase 1 — One Key, Many Models",
+   "date": "2026-12-03",
+   "headline": "A free-tier key is enough again. When a model is retired or congested, NOVA now walks the **other models on that same key** instead of declaring every backend dead.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**The failover chain only ever contained one model per provider.** On a 429 or a 404 it jumped to the *next provider* — useless if you hold a single free key, which is why `/screen` reported \"All 3 backends failed\" while your Gemini key was fine. It now inserts up to 3 sibling models from the **same** key immediately after the failing one, before ever crossing providers."
+    },
+    {
+     "kind": "fix",
+     "text": "**A retired model ID is remembered, not retried.** A 404 now records the ID for 24 hours (and walks the provider's live models), instead of writing an *overload* penalty — that mismatch is why a dead name kept resurfacing as \"quota hit\"."
+    },
+    {
+     "kind": "fix",
+     "text": "**`429` was classified twice.** `OVERLOAD_RX` matched it before `QUOTA_RX` could, so a rate limit silently lost its wait-and-retry path. The two are now mutually exclusive."
+    },
+    {
+     "kind": "fix",
+     "text": "**Stale shipped model IDs.** `anthropic/claude-3.5-sonnet` (delisted on OpenRouter) and `meta-llama/llama-4-scout-17b-16e-instruct` (retired on Groq) are replaced with `anthropic/claude-sonnet-4` and `meta-llama/llama-3.3-70b-versatile`; the OpenRouter catalogue is refreshed."
+    },
+    {
+     "kind": "fix",
+     "text": "**\"Wait a minute\" is no longer printed for a dead ID.** When any failure in the report is a 404, the task agent explains that a configured model name no longer exists and that NOVA skipped it for a day, keeping the completed-step count."
+    },
+    {
+     "kind": "note",
+     "text": "`runChain` gained the `cfg` parameter it always needed (mock configs were silently ignored), and `recordPenalty` is now threaded through it — a 404 penalty had been landing in live config during tests."
+    },
+    {
+     "kind": "test",
+     "text": "New `tests/test-failover-models.mjs` — 26 assertions over same-key sibling walking, dead-ID memory and expiry, quota-vs-overload classification, cross-provider fallback, catalogue staleness and the conditional advice text."
+    }
+   ]
+  },
   {
    "version": "1.19.0",
    "codename": "Phase 1 — Dock Discipline",

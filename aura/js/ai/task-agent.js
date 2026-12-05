@@ -363,14 +363,27 @@ export class TaskAgent {
       }
       return { ok: true, action, narration: describeAction(action) + (action.why ? ` — ${action.why}` : '') };
     } catch (err) {
-      const msg = err?.message || err;
+      const msg = String(err?.message || err || '');
       // Retries already happened inside _callModel — say so, and reassure:
       // completed steps are real and stand.
-      const stillLimited = rateLimitDelayMs(err) !== null;
-      const tail = stillLimited
-        ? '\n\nRate limit still in force after retries — wait a minute and run again.'
-          + (this.history.length ? ` Your ${this.history.length} completed step(s) stand.` : '')
-        : '';
+      //
+      // CAREFUL: only claim "rate limited" when rate limiting is actually the
+      // cause. The old check fired on ANY message mentioning a 429 anywhere in
+      // it — which includes the failover report that lists a 429 on one tier
+      // and a dead model name on the next. That told the user to "wait a
+      // minute" when the real fix was a stale model ID.
+      const mentions404 = /\b404\b|dead model name|unknown model|model name may be wrong/i.test(msg);
+      const stillLimited = rateLimitDelayMs(err) !== null && !mentions404;
+      let tail = '';
+      if (stillLimited) {
+        tail = '\n\nRate limit still in force after retries — wait a minute and run again.'
+          + (this.history.length ? ` Your ${this.history.length} completed step(s) stand.` : '');
+      } else if (mentions404) {
+        tail = '\n\nAt least one configured model ID no longer exists on its provider. '
+          + 'NOVA now skips dead IDs for 24h and will try other models on the same key '
+          + 'automatically — pick a different model in Settings if this keeps happening.'
+          + (this.history.length ? ` Your ${this.history.length} completed step(s) stand.` : '');
+      }
       return { ok: false, message: `Planning error: ${msg}${tail}` };
     }
   }

@@ -1,16 +1,16 @@
 {
-  "generated": "2026-12-04T23:51:50+00:00",
+  "generated": "2026-12-05T10:05:09+00:00",
   "verdict": "RED",
   "asserts": {
-    "pass": 3596,
+    "pass": 3622,
     "fail": 35
   },
   "failed_suites": [
     "test-chats(NO RESULT,rc=0)",
     "test-ask-act(NO RESULT,rc=0)",
-    "test-vision-pick(NO RESULT,rc=0)",
+    "test-vision-pick(NO RESULT,rc=1)",
     "test-intent-doc(NO RESULT,rc=0)",
-    "test-failover(NO RESULT,rc=0)",
+    "test-failover(NO RESULT,rc=1)",
     "test-screen-browser(NO RESULT,rc=0)",
     "test-memory-sessions(NO RESULT,rc=0)",
     "test-overlay-vdesk(PASS 33  FAIL 1,rc=1)",

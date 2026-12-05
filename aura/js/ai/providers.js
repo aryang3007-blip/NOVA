@@ -180,7 +180,10 @@ export const groq = openAICompatible({
 export const openrouter = openAICompatible({
   id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1',
   defaultModel: 'meta-llama/llama-3.3-70b-instruct',
-  models: ['meta-llama/llama-3.3-70b-instruct', 'anthropic/claude-3.5-sonnet', 'openai/gpt-4o-mini', 'google/gemini-flash-1.5'],
+  // Every ID here must be one OpenRouter currently serves; a stale entry
+  // costs a round trip and shows up in the UI as "dead model name".
+  models: ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini',
+           'meta-llama/llama-3.3-70b-instruct', 'google/gemini-2.5-flash'],
   extraHeaders: { 'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'http://localhost', 'X-Title': 'AURA AI' },
   docs: 'https://openrouter.ai/keys',
 });
@@ -718,10 +721,12 @@ export const VISION_DEFAULTS = {
   gemini: 'gemini-2.5-flash',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-20241022',
-  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
-  // 2.0-era IDs are retired; Claude Sonnet is vision-capable, stable, and
-  // the user's chosen grid fallback.
-  openrouter: 'anthropic/claude-3.5-sonnet',
+  // llama-4-scout was retired on Groq and started 404ing; the 3.3-70b
+  // general model is vision-capable there and much more stable.
+  groq: 'meta-llama/llama-3.3-70b-versatile',
+  // `anthropic/claude-3.5-sonnet` was delisted by OpenRouter and 404s. The
+  // 4.x Sonnet ID is the current vision-capable one on that model family.
+  openrouter: 'anthropic/claude-sonnet-4',
 };
 
 /** Static latency hints (lower = faster), used until real bench data exists. */
