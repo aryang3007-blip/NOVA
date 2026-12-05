@@ -56,6 +56,9 @@ export const TIER_TIMEOUT_MS = 30000;
 export const OVERLOAD_PENALTY_MS = 10 * 60 * 1000;
 
 /** 503-class: hot model, not a broken one. Includes Google's own phrasing. */
+// NOTE: 429 deliberately does NOT appear here. It used to, which meant a
+// rate limit was classified 'overload' and silently lost its retry path;
+// QUOTA_RX below owns 429.
 export const OVERLOAD_RX = /\b50[234]\b|overload|unavailable|capacity|server error|try again later|high demand/i;
 /** Dead model name (retired IDs 404). Per-MODEL — the key may be fine. */
 const MODEL_GONE_RX = /\b404\b|not found|unknown model|model name may be wrong/i;
@@ -66,6 +69,16 @@ const QUOTA_RX = /\b429\b|rate.?limited|rate.?limit|quota|too many requests|retr
 
 /** Cheap text planner for imageless Tier-2 (OpenRouter, user's pick). */
 export const OR_TEXT_MODEL = 'meta-llama/llama-3.3-70b-instruct';
+
+/** How long a 404'd model ID is skipped before we try it again. */
+export const DEAD_MODEL_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many extra models on the SAME provider to try before crossing to a
+ * different backend. Three is enough to clear a congested free tier without
+ * turning one failure into a long serial walk.
+ */
+export const MAX_SIBLING_MODELS = 3;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -141,6 +154,52 @@ export function buildChain({ provider, model, images = false, localModel = '', c
   if (localModel) push('ollama', localModel, 4);
 
   return chain;
+}
+
+/**
+ * ── DEAD MODEL MEMORY ───────────────────────────────────────────────────
+ * A 404 means the model ID does not exist on that provider (retired, typo,
+ * or a name that never shipped). Retrying it costs a full round trip and
+ * makes the failover report read like everything is broken, when usually it
+ * is one stale string. Remember it for a day and skip it next time.
+ *
+ * Distinct from the OVERLOAD penalty on purpose: overload is "busy, try
+ * later", dead is "this name is wrong, stop asking". Conflating them is how
+ * a 404 got reported as a rate limit.
+ */
+export function readDead(cfg = config) {
+  try {
+    const all = { ...(cfg?.get?.('modelDead') || {}) };
+    const cutoff = Date.now() - DEAD_MODEL_TTL_MS;
+    for (const k of Object.keys(all)) if (Number(all[k]) < cutoff) delete all[k];
+    return all;
+  } catch { return {}; }
+}
+
+export function recordDead(tier, cfg = config) {
+  try {
+    const all = readDead(cfg);
+    all[`${tier.provider}:${tier.model}`] = Date.now();
+    cfg?.set?.('modelDead', all);
+  } catch { /* observability never blocks a run */ }
+}
+
+export function forgetDead(cfg = config) {
+  try { cfg?.set?.('modelDead', {}); } catch { /* ignore */ }
+  return true;
+}
+
+/**
+ * Every model ID a provider declares, best-first, minus anything known dead.
+ * This is the list the failover walks when a model is overloaded, retired or
+ * out of quota on the user's key.
+ */
+export function providerModels(provId, cfg = config) {
+  const p = getProvider(provId);
+  if (!p) return [];
+  const all = (Array.isArray(p.models) && p.models.length) ? p.models : [p.defaultModel];
+  const dead = readDead(cfg);
+  return all.filter((m) => m && !dead[`${provId}:${m}`]);
 }
 
 /** @returns {Record<string, number>} 'provider:model' → last-overload epoch ms */
@@ -226,12 +285,14 @@ export function hasUsableTier(chain) {
  */
 export async function runChain(chain, { call, validate = null, timeoutMs = TIER_TIMEOUT_MS,
                                         trace = null, label = 'model', onPenalty = null,
-                                        sleepFn = sleep } = {}) {
+                                        sleepFn = sleep, cfg = config } = {}) {
   const tried = [];
   const tiers = (chain || []).slice();
   let lastErr = null;
   let quotaWaited = false;
-  const penalise = onPenalty || ((t) => recordPenalty(t));
+  // NOTE: thread cfg through — without it a mock/caller config silently
+  // gets bypassed and penalties land in the live config instead.
+  const penalise = onPenalty || ((t) => recordPenalty(t, cfg));
 
   for (let i = 0; i < tiers.length; i++) {
     const t = tiers[i];
@@ -276,7 +337,38 @@ export async function runChain(chain, { call, validate = null, timeoutMs = TIER_
         trace?.info?.(`Tier ${t.tier} (${t.provider})`, 'key rejected — skipping that provider…');
         continue;
       }
-      if (kind === 'overload' || kind === 'gone') penalise(t);
+      if (kind === 'overload') penalise(t);
+
+      // ── SAME PROVIDER, DIFFERENT MODEL ──────────────────────────────────
+      // This is the fix for free-tier keys. A 429 on `gemini-3.8-flash`
+      // says nothing about `gemini-2.5-flash-lite` — they have separate
+      // quotas, and on a free key the newest models are ALWAYS congested.
+      // Before this, the chain jumped straight to a different provider, so a
+      // user holding one Gemini key could end up with nothing to run.
+      // 'gone' belongs here too: a retired ID on a single-key setup must
+      // still walk the provider's LIVE models instead of giving up.
+      if ((kind === 'overload' || kind === 'quota' || kind === 'gone') && !t.skip) {
+        const already = new Set(tiers.map((u) => `${u.provider}:${u.model}`));
+        tried.forEach((u) => already.add(`${u.provider}:${u.model}`));
+        const siblings = providerModels(t.provider, cfg)
+          .filter((m) => !already.has(`${t.provider}:${m}`))
+          .slice(0, MAX_SIBLING_MODELS);
+        if (siblings.length) {
+          // Insert right after this tier: staying on the same key is cheaper
+          // and faster than re-authenticating somewhere else.
+          tiers.splice(i + 1, 0, ...siblings.map((m) => ({
+            provider: t.provider, model: m, tier: t.tier, key: t.key,
+            sibling: true,
+          })));
+          trace?.info?.(`Tier ${t.tier} (${t.provider})`,
+            `${SHORT_WHY[kind] || 'busy'} on ${t.model} — trying ${siblings.join(', ')} on the same key…`);
+        }
+      }
+
+      // A retired model ID is remembered so the next run does not waste a
+      // round trip on it. (Previously this wrote an OVERLOAD penalty, which
+      // is why a 404 later surfaced as "quota hit".)
+      if (kind === 'gone') recordDead(t, cfg);
       // Lone tier + quota: nowhere to go, so ONE patient wait+retry (the old
       // behaviour, preserved for the only case where waiting can help).
       const alone = tiers.filter((u) => !u.skip).length <= 1;

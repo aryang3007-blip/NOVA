@@ -173,6 +173,10 @@ const DEFAULTS = {
   avatarHair: 'short',         // see HAIRSTYLES in avatar/outfits.js
   avatarHairColor: 'match',    // 'match' follows the palette accent
   avatarBodyType: 'neutral',   // neutral | masculine | feminine | athletic | slim | heavy
+  /** Body construction: 'anime' = swept anatomy + cel shading (default),
+   *  'legacy' = the original 19-capsule primitive body. Both drive the same
+   *  19 bones, so every animation works with either. */
+  avatarStyle: 'anime',        // anime | legacy
   avatarPalette: 'cyan',
   avatarAccessory: 'visor',
   liveData: true,              // master switch for all internet lookups

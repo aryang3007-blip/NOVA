@@ -116,14 +116,40 @@ export function registerExtendedPlugins(registry, ctx) {
         name: 'apod', aliases: ['nasa'], usage: '/apod', help: 'NASA Astronomy Picture of the Day',
         run: async () => {
           const g = offlineGuard('NASA imagery'); if (g) return g;
-          try {
-            // DEMO_KEY is rate-limited but keyless; users can add their own.
-            const key = config.get('nasaApiKey') || 'DEMO_KEY';
-            const d = await jget(`https://api.nasa.gov/planetary/apod?api_key=${encodeURIComponent(key)}`);
-            return `**${d.title}** _(${d.date})_\n\n${d.explanation.slice(0, 600)}${d.explanation.length > 600 ? '…' : ''}\n\n` +
-              `[View image ↗](${d.hdurl || d.url})` +
-              (key === 'DEMO_KEY' ? '\n\n_Using NASA\'s shared DEMO_KEY (rate-limited). Add your own in Settings for reliability._' : '');
-          } catch (e) { return `⚠ NASA lookup failed: ${e.message}`; }
+          // DEMO_KEY is shared by everyone on the internet, so 503/429 from
+          // NASA is routine, not exceptional. Say which it is, offer the real
+          // fixes, and never leave the user staring at a bare status code.
+          const key = config.get('nasaApiKey') || 'DEMO_KEY';
+          const url = `https://api.nasa.gov/planetary/apod?api_key=${encodeURIComponent(key)}`;
+          let lastErr = '';
+          // Two attempts: the very first call of a session often warms NASA's
+          // edge and succeeds on retry.
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+              const d = await jget(url, { timeout: 12000 });
+              return `**${d.title}** _(${d.date})_\n\n` +
+                `${String(d.explanation || '').slice(0, 600)}${(d.explanation || '').length > 600 ? '…' : ''}\n\n` +
+                `[View image ↗](${d.hdurl || d.url})` +
+                (key === 'DEMO_KEY'
+                  ? '\n\n_Using NASA\'s shared DEMO_KEY. It is rate-limited for the whole planet, '
+                    + 'so a retry later usually works. Add your own free key in Settings → Keys '
+                    + '(api.nasa.gov) to stop this happening._'
+                  : '');
+            } catch (e) {
+              lastErr = e.message || String(e);
+              if (attempt === 1) await new Promise(r => setTimeout(r, 1200));
+            }
+          }
+          const rateLimited = /\b(503|429|502|504)\b/.test(lastErr);
+          return `⚠ **NASA is not answering right now** (${lastErr}).\n\n`
+            + (rateLimited
+              ? 'That is almost always the shared `DEMO_KEY` hitting NASA\'s rate limit — it is '
+                + 'one key for every user on the internet. Two things fix it:\n\n'
+                + '• **Add your own free key**: Settings → Keys → NASA (api.nasa.gov, instant signup)\n'
+                + '• **Just retry** in a minute\n\n'
+                + '_This is NASA\'s outage or quota, not a NOVA bug — the request itself is correct._'
+              : 'Check your connection, or try again in a moment.\n\n'
+                + '_If you are offline, `/offline` may be on._');
         },
       },
       {

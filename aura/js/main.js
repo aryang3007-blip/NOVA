@@ -2465,8 +2465,9 @@ class AuraApp {
     const el = $('tg-auralive');
     if (!el) return;
     const apply = (on) => {
-      const link = $('dock-live');
-      if (link) link.hidden = !on;
+      // The dock entry is gone (AURA Live now lives behind /screen and the
+      // command palette), so this only keeps the setting and the badge in
+      // sync. The page itself is untouched and still reachable.
       const badge = $('live-badge');
       if (badge) badge.textContent = on ? 'ON' : 'HIDDEN';
       /** @type {HTMLInputElement} */ (el).checked = on;
@@ -3102,8 +3103,22 @@ class AuraApp {
     // 'system' was merged into the OPS panel (now "System Center"). Alias it
     // so existing callers, plugins, tests and muscle memory keep working.
     if (name === 'system') name = 'ops';
+    const prev = this.currentPanel;
     this.currentPanel = name;
-    $$('.panel').forEach(p => p.classList.toggle('active', p.dataset.panel === name));
+    $$('.panel').forEach(p => {
+      const on = p.dataset.panel === name;
+      // Light the outgoing panel for one beat so it fades out instead of
+      // vanishing. Guarded on `prev` so the very first open does not animate
+      // a panel that was never shown.
+      if (!on && prev && p.dataset.panel === prev && p.classList.contains('active')) {
+        p.classList.remove('active');
+        p.classList.add('leaving');
+        setTimeout(() => p.classList.remove('leaving'), 130);
+      } else if (!on) {
+        p.classList.remove('active', 'leaving');
+      }
+      if (on) p.classList.add('active');
+    });
     $$('button[data-panel]').forEach(b => b.classList.toggle('active', b.dataset.panel === name));
     if (name === 'ops') { this.renderSysReadout(); this.commandCenter?.refresh(); }
     if (name === 'devconsole') this.devConsole?.show(); else this.devConsole?.hide();
