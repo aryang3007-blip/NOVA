@@ -65,7 +65,10 @@ section('settings sections live in a right-hand rail');
   ok('there is exactly one active entry', (html.match(/class="stab active"/g) || []).length === 1);
 
   ok('the temporary-chat CSS exists', css.includes('.temp-banner'));
-  ok('the picker hides in temp mode', css.includes('.panel-tools.temp-mode #sel-chat'));
+  // Six panels have a .panel-tools; an unscoped rule hides the wrong one.
+  ok('the picker hides in temp mode',
+     /panel\[data-panel="chat"\][^{]*\.temp-mode\s+#sel-chat/.test(css),
+     'rule must be scoped to the chat panel');
 }
 
 /* ── 3. the logic, driven through a DOM stub ────────────────────────── */
@@ -148,6 +151,9 @@ section('main.js matches the behaviour modelled above');
   ok('the banner button turns it off', /btn-temp-off[\s\S]{0,160}applyTemporaryChat\(false\)/.test(js));
   ok('the memory toggle is wired', /tg-temp-chat[\s\S]{0,160}applyTemporaryChat\(e\.target\.checked\)/.test(js));
   ok('the capture toggle is wired to config', /tg-auto-capture[\s\S]{0,200}memoryAutoCapture/.test(js));
+  ok('the toolbar toggle targets the CHAT panel specifically',
+     /panel\[data-panel="chat"\]\s+\.panel-tools/.test(js),
+     'a bare .panel-tools would hide the VISION toolbar');
 }
 
 /* ── 5. the engine captures important facts, not every turn ─────────── */

@@ -3363,7 +3363,11 @@ class AuraApp {
     if (tg) tg.checked = on;
     const ac = /** @type {any} */ ($('tg-auto-capture'));
     if (ac) ac.checked = config.get('memoryAutoCapture') !== false;
-    document.querySelector('.panel-tools')?.classList.toggle('temp-mode', on);
+    // Scope to the CONVERSATION panel. There are six .panel-tools in the
+    // document; a bare querySelector would have hidden the VISION panel's
+    // toolbar instead of chat's.
+    document.querySelector('.panel[data-panel="chat"] .panel-tools')
+      ?.classList.toggle('temp-mode', on);
   }
 
   clearTranscript() { $('transcript').innerHTML = ''; this.setCaption(''); }

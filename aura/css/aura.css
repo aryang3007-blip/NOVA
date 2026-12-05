@@ -306,8 +306,8 @@ body.ar-passthrough #ar-video-bg { display: block; }
   transition: background-color .15s ease, border-color .15s ease; }
 .temp-off:hover { background: rgba(var(--accent-rgb), .16); border-color: var(--accent); }
 /* The chat picker is meaningless when nothing is being kept. */
-.panel-tools.temp-mode #sel-chat,
-.panel-tools.temp-mode #btn-delchat { display: none; }
+.panel[data-panel="chat"] .panel-tools.temp-mode #sel-chat,
+.panel[data-panel="chat"] .panel-tools.temp-mode #btn-delchat { display: none; }
 .msg.temp { animation: msgIn .28s ease; }
 
 .transcript { flex: 1; overflow-y: auto; padding: 1.15rem 1.1rem; display: flex; flex-direction: column; gap: 1.05rem; scroll-behavior: smooth; }
