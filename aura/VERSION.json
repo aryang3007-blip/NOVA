@@ -1,10 +1,50 @@
 {
- "version": "1.19.1",
+ "version": "1.19.2",
  "codename": "Dock Discipline",
  "date": "2026-12-03",
  "assertions": 4656,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.19.2",
+   "codename": "Phase 1 — Voice First, Chat Second",
+   "date": "2026-12-03",
+   "headline": "NOVA is a voice assistant, so the conversation panel now behaves like one: **temporary by default**, with settings that sit in a rail on the right where all twelve are visible at once.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**Temporary chats are ON by default.** The running conversation lives in RAM for the session and is never written to the database — no chat list filling up with \"hello\" and \"what do you see right now?\" sixteen times. The whole multi-chat workflow is still there underneath; one switch brings it back."
+    },
+    {
+     "kind": "feature",
+     "text": "**Memory still works from a temporary chat.** shouldRemember() existed but was never called by anything, so the auto-memory this was supposed to provide did not actually exist. It is now wired into the turn pipeline: say \"my name is…\" or \"I prefer 24-hour time\" and that fact is saved, while the transcript around it is not. Turn the second switch off and nothing is captured."
+    },
+    {
+     "kind": "feature",
+     "text": "**A banner that answers \"is this being saved?\"** One quiet line under the panel header, with a SAVE CHATS button on it. The chat picker and delete button hide in temporary mode, because offering them would imply a chat is being kept that is not."
+    },
+    {
+     "kind": "fix",
+     "text": "**The settings sections moved to a rail on the right.** Twelve labels in a horizontal strip meant scrolling sideways to find KEYS & SPEND, and the strip could be crushed to a sliver by a long pane. All twelve are now visible at once in a 148px column, and the modal is wider (860px) so the rail does not eat the form. Below 560px it folds back to a horizontal strip."
+    },
+    {
+     "kind": "fix",
+     "text": "**The opening greeting is spoken, not written, in temporary mode.** A written \"Good evening, Commander\" sitting in the panel is what made it read like a chat log you were meant to scroll back through. The panel now stays empty until you actually say something."
+    },
+    {
+     "kind": "fix",
+     "text": "**Two CSS bugs found and fixed while wiring this up.** The .switch span rule matched EVERY span in a label, so a two-line switch label was squashed into a 30x16 box (now scoped to input + span). And .modal-body desktop placement overrode the narrow-screen rule because it came later in the file."
+    },
+    {
+     "kind": "note",
+     "text": "Leaving temporary mode starts a fresh persisted chat rather than retroactively saving the transcript that was promised to be throwaway. The chat you were in before the switch is untouched and stays in the picker."
+    },
+    {
+     "kind": "test",
+     "text": "tests/test-temporary-chat.mjs (26) and tests/test-temp-chat-ui.mjs (39). The first caught a real leak: _touchIndex() mutated the in-RAM chat index during temporary mode, and the next legitimate save flushed that entry to storage — a throwaway chat would have silently reappeared."
+    }
+   ]
+  },
   {
    "version": "1.19.1",
    "codename": "Phase 1 — One Key, Many Models",

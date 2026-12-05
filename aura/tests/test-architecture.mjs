@@ -284,8 +284,9 @@ sec('Entry points');
      'main.js must query button[data-panel]');
 
   // `class="tab"` must not also match `class="tabpane"` — anchor on the
-  // exact class token.
-  const tabs = [...html.matchAll(/class="tab(?: active)?"\s+data-tab="(\w+)"/g)].map(m => m[1]);
+  // exact class token. The settings picker is now a vertical right-hand rail
+  // using `.stab`, so both class names count as "a tab button".
+  const tabs = [...html.matchAll(/class="(?:stab|tab)(?: active)?"\s+data-tab="(\w+)"/g)].map(m => m[1]);
   const panes = [...html.matchAll(/class="tabpane[^"]*"\s+data-tab="(\w+)"/g)].map(m => m[1]);
   const orphanPanes = panes.filter(p => !tabs.includes(p));
   ok('every settings pane has a tab', orphanPanes.length === 0, orphanPanes.join(', '));

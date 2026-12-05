@@ -57,7 +57,18 @@ const DEFAULTS = {
     "7. Keep spoken answers tight (2-5 sentences) unless elaboration or code is requested. " +
     "Use markdown for code. Never invent capabilities you do not have.",
   memoryTurns: 20,             // conversation turns kept in the rolling window
-  persistConversation: true,
+  persistConversation: true,   // master switch: keep chats in the DB at all
+  /**
+   * Temporary chat. ON by default for now: NOVA is used as a voice assistant,
+   * not a chatbot, so the running transcript is scratch space — it lives in
+   * RAM for the session and is NOT written to the database.
+   *
+   * This is independent of long-term memory: `memoryAutoCapture` still lets
+   * AURA keep the handful of things worth keeping (see shouldRemember()).
+   * Turning this off restores the full multi-chat persistence workflow.
+   */
+  temporaryChat: true,
+  memoryAutoCapture: true,     // let AURA save durable facts it hears in chat
 
   // ── Voice ─────────────────────────────────────────────────────────────
   ttsEnabled: true,

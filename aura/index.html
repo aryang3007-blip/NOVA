@@ -183,13 +183,24 @@ try {
       <header class="panel-h">
         <h2>CONVERSATION</h2>
         <div class="panel-tools">
+          <!-- The chat picker is only meaningful when chats are actually kept.
+               In temporary mode it would be a list of everything EXCEPT what
+               you are looking at, so it hides rather than taunting you. -->
           <select id="sel-chat" class="chat-sel" title="Switch chat"></select>
           <button id="btn-newchat" class="mini-btn" title="New chat">＋</button>
           <button id="btn-delchat" class="mini-btn" title="Delete this chat">🗑</button>
           <button id="btn-export" class="mini-btn" title="Export transcript">⤓</button>
-          <button id="btn-clear" class="mini-btn" title="Clear memory">⌫</button>
+          <button id="btn-clear" class="mini-btn" title="Clear transcript">⌫</button>
         </div>
       </header>
+
+      <!-- Temporary-chat banner. Hidden unless the chat is temporary; it is the
+           one place that states plainly what is and is not being written. -->
+      <div id="temp-banner" class="temp-banner" hidden>
+        <span class="temp-dot" aria-hidden="true"></span>
+        <span class="temp-text">Temporary chat — this conversation is not saved</span>
+        <button id="btn-temp-off" class="temp-off" title="Save chats again">SAVE CHATS</button>
+      </div>
 
       <div id="transcript" class="transcript" role="log" aria-live="polite" aria-label="Conversation transcript"></div>
 
@@ -534,19 +545,21 @@ try {
       <button id="btn-settings-close" class="icon-btn" aria-label="Close settings">✕</button>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="ai" data-flag="ui.ai" role="tab">AI CORE</button>
-      <button class="tab" data-tab="voice" data-flag="ui.voice" role="tab">VOICE</button>
-      <button class="tab" data-tab="vision" data-flag="ui.vision" role="tab">VISION</button>
-      <button class="tab" data-tab="ui" data-flag="ui.interface" role="tab">INTERFACE</button>
-      <button class="tab" data-tab="connect" data-flag="ui.connect" role="tab">CONNECT</button>
-      <button class="tab" data-tab="devices" data-flag="ui.devices" role="tab">DEVICES</button>
-      <button class="tab" data-tab="appearance" data-flag="ui.appearance" role="tab">APPEARANCE</button>
-      <button class="tab" data-tab="memory" data-flag="ui.memory" role="tab">MEMORY</button>
-      <button class="tab" data-tab="avatar" data-flag="ui.avatar" role="tab">AVATAR</button>
-      <button class="tab" data-tab="desktop" data-flag="ui.desktop" role="tab">DESKTOP</button>
-      <button class="tab" data-tab="keys" data-flag="ui.keys" role="tab">KEYS &amp; SPEND</button>
-      <button class="tab" data-tab="about" data-flag="ui.about" role="tab">ABOUT</button>
+
+    <div class="settings-main">
+    <nav class="stab-bar" role="tablist">
+      <button class="stab active" data-tab="ai" data-flag="ui.ai" role="tab">AI CORE</button>
+      <button class="stab" data-tab="voice" data-flag="ui.voice" role="tab">VOICE</button>
+      <button class="stab" data-tab="vision" data-flag="ui.vision" role="tab">VISION</button>
+      <button class="stab" data-tab="ui" data-flag="ui.interface" role="tab">INTERFACE</button>
+      <button class="stab" data-tab="connect" data-flag="ui.connect" role="tab">CONNECT</button>
+      <button class="stab" data-tab="devices" data-flag="ui.devices" role="tab">DEVICES</button>
+      <button class="stab" data-tab="appearance" data-flag="ui.appearance" role="tab">APPEARANCE</button>
+      <button class="stab" data-tab="memory" data-flag="ui.memory" role="tab">MEMORY</button>
+      <button class="stab" data-tab="avatar" data-flag="ui.avatar" role="tab">AVATAR</button>
+      <button class="stab" data-tab="desktop" data-flag="ui.desktop" role="tab">DESKTOP</button>
+      <button class="stab" data-tab="keys" data-flag="ui.keys" role="tab">KEYS &amp; SPEND</button>
+      <button class="stab" data-tab="about" data-flag="ui.about" role="tab">ABOUT</button>
     </nav>
 
     <div class="modal-body">
@@ -1004,6 +1017,27 @@ try {
         </p>
 
         <div class="dt-section">
+          <div class="dt-head"><h4>Chat storage</h4></div>
+          <p class="setup-hint">
+            NOVA is a voice assistant first, so a running conversation is treated as
+            scratch space by default. Neither switch touches what AURA has learned
+            about you — only where the raw transcript goes.
+          </p>
+          <label class="switch block">
+            <input type="checkbox" id="tg-temp-chat" checked><span></span>
+            <span class="sw-label">Temporary chats
+              <small>Keep this conversation in memory only — nothing is written to the database.</small>
+            </span>
+          </label>
+          <label class="switch block">
+            <input type="checkbox" id="tg-auto-capture" checked><span></span>
+            <span class="sw-label">Remember important things
+              <small>Even in a temporary chat, save durable facts you mention (names, preferences).</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="dt-section">
           <div class="dt-head"><h4>Memory</h4><span id="mem-stats" class="setup-badge"></span></div>
           <div class="mem-tabs">
             <button class="mem-tab on" data-memtab="conversation">CONVERSATION</button>
@@ -1098,8 +1132,10 @@ try {
       <div class="tabpane" data-tab="keys">
         <div id="keys-spend" class="keys-spend"></div>
       </div>
-    </div>
-  </div>
+    </div><!-- /.modal-body -->
+
+    </div><!-- /.settings-main -->
+  </div><!-- /.modal-box -->
 </div>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>

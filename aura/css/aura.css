@@ -286,6 +286,30 @@ body.ar-passthrough #ar-video-bg { display: block; }
   border-top: 1px solid var(--panel-brd); }
 
 /* ═══════════ TRANSCRIPT ═══════════ */
+/* ── TEMPORARY CHAT BANNER ───────────────────────────────────────────────
+   One quiet line that answers "is this being saved?" without a dialog. It
+   sits directly under the panel header so it cannot be scrolled away from
+   the answer it belongs to. */
+.temp-banner { display: flex; align-items: center; gap: .5rem;
+  padding: .5rem 1.1rem; font-size: .58rem; letter-spacing: .04em;
+  color: var(--text-dim); background: rgba(255,255,255,.03);
+  border-bottom: 1px solid var(--hair); flex: none; }
+.temp-dot { width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--warn, #f0b429); box-shadow: 0 0 7px var(--warn, #f0b429);
+  animation: tempPulse 2.4s ease-in-out infinite; }
+@keyframes tempPulse { 50% { opacity: .35; } }
+.temp-text { flex: 1 1 auto; min-width: 0; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.temp-off { font-size: .55rem; letter-spacing: .12em; color: var(--accent);
+  padding: .22rem .5rem; border: 1px solid rgba(var(--accent-rgb), .4);
+  border-radius: 5px; background: rgba(var(--accent-rgb), .07); flex: none;
+  transition: background-color .15s ease, border-color .15s ease; }
+.temp-off:hover { background: rgba(var(--accent-rgb), .16); border-color: var(--accent); }
+/* The chat picker is meaningless when nothing is being kept. */
+.panel-tools.temp-mode #sel-chat,
+.panel-tools.temp-mode #btn-delchat { display: none; }
+.msg.temp { animation: msgIn .28s ease; }
+
 .transcript { flex: 1; overflow-y: auto; padding: 1.15rem 1.1rem; display: flex; flex-direction: column; gap: 1.05rem; scroll-behavior: smooth; }
 .msg { max-width: 94%; animation: msgIn .28s ease; }
 @keyframes msgIn { from { opacity: 0; transform: translateY(8px); } }
@@ -397,13 +421,21 @@ body.au-resizing { cursor: grabbing; user-select: none; }
 .switch { display: inline-flex; align-items: center; gap: .4rem; font-size: .7rem; cursor: pointer; color: var(--text-dim); }
 .switch.block { display: flex; padding: .35rem 0; }
 .switch input { display: none; }
-.switch span { width: 30px; height: 16px; border-radius: 9px; background: rgba(255,255,255,.1);
+.switch input + span { width: 30px; height: 16px; border-radius: 9px; background: rgba(255,255,255,.1);
   border: 1px solid var(--panel-brd); position: relative; transition: background-color .15s ease; flex: none; }
-.switch span::after { content: ''; position: absolute; top: 1px; left: 1px; width: 12px; height: 12px;
+.switch input + span::after { content: ''; position: absolute; top: 1px; left: 1px; width: 12px; height: 12px;
   border-radius: 50%; background: var(--text-dim); transition: transform .15s ease, background-color .15s ease; }
 .switch input:checked + span { background: rgba(var(--accent-rgb), .3); border-color: var(--accent); }
 .switch input:checked + span::after { transform: translateX(14px); background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .switch input:checked ~ * { color: var(--text); }
+/* Two-line switch: a title with an explanatory sub-line, used where turning
+   something off has a consequence worth stating (chat storage). */
+.switch .sw-label { display: flex; flex-direction: column; gap: .12rem;
+  font-size: .68rem; line-height: 1.35; }
+.switch .sw-label small { font-size: .58rem; color: var(--text-dim);
+  letter-spacing: 0; opacity: .85; }
+.switch.block { align-items: flex-start; gap: .55rem; }
+.switch.block > span:first-of-type { margin-top: 2px; }
 
 /* ═══════════ BUTTONS ═══════════ */
 .btn { padding: .5rem .95rem; border: 1px solid var(--accent); border-radius: 7px; color: var(--accent);
@@ -457,18 +489,44 @@ body.au-resizing { cursor: grabbing; user-select: none; }
 .modal-h { display: flex; align-items: center; justify-content: space-between; padding: .85rem 1rem;
   border-bottom: 1px solid var(--panel-brd); flex: none; }
 .modal-h h2 { font-size: .74rem; letter-spacing: .3em; color: var(--accent); font-weight: 600; }
-/* BUG #105: `.tabs` is a flex child of `.modal-box`, so with the default
-   flex-shrink:1 a long tab-pane (DESKTOP, ABOUT) squeezed the strip from its
-   26px content height down to 12-17px — the tab labels were crushed into an
-   unreadable sliver and looked to the user like the bar had "hidden itself".
-   The header had the same exposure. Both are now flex:none. */
-.tabs { display: flex; gap: .2rem; padding: .5rem 1rem 0;
-  border-bottom: 1px solid var(--panel-brd); overflow-x: auto; overflow-y: hidden;
-  flex: none; scrollbar-width: thin; }
-.tab { padding: .42rem .8rem; font-size: .6rem; letter-spacing: .14em; color: var(--text-dim);
-  border-bottom: 2px solid transparent; white-space: nowrap; transition: color .15s ease, border-bottom-color .15s ease; }
-.tab:hover { color: var(--accent); }
-.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+/* ── SETTINGS LAYOUT: sections on the RIGHT ─────────────────────────────
+   The section picker used to be a horizontal strip under the title, which
+   pushed 12 labels into a 460px scroller and — because it was a shrinkable
+   flex child — could be crushed to a sliver by a long pane (BUG #105).
+   It now lives in a fixed-width column on the right of the pane area, where
+   all 12 sections are visible at once and the body gets the whole height.
+
+   `.settings-main` is the grid: [content | sections]. The nav is declared
+   FIRST in the DOM so keyboard/tab order still reaches it early, then moved
+   to column 2 visually — no JS, and the reading order stays sane. */
+/* Settings is the one modal with a second axis of navigation, so it gets
+   more width than the shared 620px — the rail must not eat the form. Scoped
+   to #settings so games.html keeps the narrow dialog it was designed for. */
+#settings .modal-box { width: min(96vw, 860px); }
+.settings-main { display: grid; grid-template-columns: minmax(0, 1fr) 148px;
+  flex: 1 1 auto; min-height: 0; }
+.stab-bar { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; gap: 1px;
+  padding: .6rem .5rem; border-left: 1px solid var(--panel-brd);
+  overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; }
+.stab { display: block; width: 100%; text-align: left; padding: .46rem .6rem;
+  font-size: .58rem; letter-spacing: .1em; color: var(--text-dim); border-radius: 6px;
+  border-left: 2px solid transparent; white-space: nowrap;
+  transition: color .15s ease, background-color .15s ease, border-left-color .15s ease; }
+.stab:hover { color: var(--accent); background: rgba(255,255,255,.05); }
+.stab.active { color: var(--accent); background: rgba(var(--accent-rgb), .1);
+  border-left-color: var(--accent); }
+.modal-body { grid-column: 1; grid-row: 1; }
+/* Narrow screens: the rail would eat the content, so fold it back to a
+   horizontal strip above the body. Still one scroller, still usable. */
+@media (max-width: 560px) {
+  .settings-main { grid-template-columns: minmax(0, 1fr); }
+  .stab-bar { grid-column: 1; grid-row: 1; flex-direction: row; flex-wrap: nowrap;
+    border-left: 0; border-bottom: 1px solid var(--panel-brd); padding: .4rem .5rem;
+    overflow-x: auto; overflow-y: hidden; }
+  .stab { width: auto; border-left: 0; border-bottom: 2px solid transparent; }
+  .stab.active { border-left-color: transparent; border-bottom-color: var(--accent); }
+  .modal-body { grid-row: 2; }
+}
 .modal-body { padding: 1rem; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 .tabpane { display: none; flex-direction: column; gap: .65rem; }
 .tabpane.active { display: flex; }

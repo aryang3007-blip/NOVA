@@ -224,6 +224,10 @@ class AuraApp {
 
     // ── layered memory
     await this.memoryManager.initialize();
+    // Temporary chat is ON by default. Applied AFTER load() so any chat the
+    // user already has is still loaded first (and stays in the picker); only
+    // from this point on does the running transcript stop being written.
+    await this.applyTemporaryChat(!!config.get('temporaryChat'), { quiet: true });
     const ms = await this.memoryManager.stats();
     this.log(`Memory: ${ms.conversation.total} messages · ${ms.preferences.total} prefs · ${ms.knowledge.documents} docs`, 'ok');
     await this.tick();
@@ -481,6 +485,16 @@ class AuraApp {
     const provider = this.ai.resolvedProvider === 'local'
       ? "I'm on my offline core — open Settings → Setup Wizard to connect a language model."
       : `Connected to ${this.ai.providerLabel}${state.get('aiModel') ? ` · ${state.get('aiModel')}` : ''}.`;
+    // In a temporary chat the transcript opens EMPTY. NOVA is a voice
+    // assistant: the greeting is spoken, not written, because a written
+    // greeting is what made the panel read like a chat log you were meant to
+    // scroll back through. The panel stays clean until the user speaks.
+    if (config.get('temporaryChat')) {
+      this.voice.output.speak(`${tod}, Commander. AURA online. ${provider}`, { emotion: 'happy' });
+      bus.emit(EV.AVATAR_EMOTION, { emotion: 'happy' });
+      $('input')?.focus();
+      return;
+    }
     const msg = `${tod}, Commander. AURA online. ${provider} Ask me anything, enable Vision for gesture control, or type /help.`;
     this.pushAssistantMessage(msg);
     this.voice.output.speak(msg, { emotion: 'happy' });
@@ -959,6 +973,21 @@ class AuraApp {
       this.ai.clear(); this.clearTranscript(); this.toast('info', 'Memory cleared.');
       this.syncChatSelector();
     });
+    // ── temporary chat
+    // Default ON: the transcript is scratch space (see config.temporaryChat).
+    // This is a UI concern as much as a storage one — the picker and delete
+    // buttons are hidden while it is on, because offering them would imply a
+    // chat is being kept that is not.
+    $('btn-temp-off')?.addEventListener('click', () => this.applyTemporaryChat(false));
+    $('tg-temp-chat')?.addEventListener('change', (e) => this.applyTemporaryChat(e.target.checked));
+    $('tg-auto-capture')?.addEventListener('change', (e) => {
+      config.set('memoryAutoCapture', e.target.checked);
+      this.toast('info', e.target.checked
+        ? 'AURA will remember important things you mention.'
+        : 'AURA will stop saving facts from chat.');
+    });
+    this.syncTempChatUI();
+
     $('sel-chat')?.addEventListener('change', async (e) => {
       const id = await this.memoryManager.conversation.switchSession(e.target.value);
       if (id) { this.clearTranscript(); this.restoreConversation(); }
@@ -1027,9 +1056,9 @@ class AuraApp {
       if (off.length) this.log(`Master Controls: ${off.length} feature(s) hidden`, 'warn');
       // If the ACTIVE settings tab was hidden, move to the first visible one
       // so the modal never opens onto an orphaned, unreachable pane.
-      const active = document.querySelector('.tab.active');
+      const active = document.querySelector('.stab.active, .tab.active');
       if (active?.hidden) {
-        const first = document.querySelector('.tab:not([hidden])');
+        const first = document.querySelector('.stab:not([hidden]), .tab:not([hidden])');
         if (first) first.dispatchEvent(new Event('click'));
       }
       // Demo-state chip: how many features are OFF, right now, in the topbar.
@@ -1072,9 +1101,9 @@ class AuraApp {
   /* ══════════════════ SETTINGS ══════════════════ */
 
   wireSettings() {
-    $$('.tab').forEach(t => {
+    $$('.stab, .tab').forEach(t => {
       t.addEventListener('click', () => {
-        $$('.tab').forEach(x => x.classList.remove('active'));
+        $$('.stab, .tab').forEach(x => x.classList.remove('active'));
         $$('.tabpane').forEach(x => x.classList.remove('active'));
         t.classList.add('active');
         document.querySelector(`.tabpane[data-tab="${t.dataset.tab}"]`).classList.add('active');
@@ -2942,7 +2971,7 @@ class AuraApp {
       // Face enrolment already lives in Settings → Vision. Send the user
       // there rather than building a second enrolment UI.
       this.openSettings();
-      document.querySelector('.tab[data-tab="vision"]')?.dispatchEvent(new Event('click'));
+      document.querySelector('.stab[data-tab="vision"], .tab[data-tab="vision"]')?.dispatchEvent(new Event('click'));
       this.toast('info', 'Enrol yourself here — Privacy Guard will then know it is you.');
     });
 
@@ -3253,6 +3282,9 @@ class AuraApp {
    */
   restoreConversation(limit = 30) {
     let rendered = 0;
+    // A temporary chat has no history to restore — drawing the stored chat
+    // here would look exactly like the conversation had been saved.
+    if (config.get('temporaryChat')) return 0;
     try {
       const all = this.memoryManager?.conversation?.all?.() || [];
       for (const m of selectHistoryTail(all, limit)) {
@@ -3289,6 +3321,51 @@ class AuraApp {
   }
   pushAssistantMessage(text) { this.createMessageEl('assistant', text); this.setCaption(text.slice(0, 190)); }
   pushSystemMessage(text) { this.createMessageEl('system', text); }
+  /* ── temporary chat ────────────────────────────────────────────────── */
+
+  /**
+   * Turn temporary mode on or off and reflect it everywhere it is visible.
+   *
+   * Turning it ON starts a fresh RAM-only session: the chat that was on screen
+   * stays saved, and everything after this point is throwaway. Turning it OFF
+   * starts a fresh persisted session rather than retroactively saving the
+   * temporary transcript — quietly writing half a conversation into the
+   * database later is worse than losing something the user was told was
+   * throwaway.
+   */
+  async applyTemporaryChat(on, { quiet = false } = {}) {
+    const next = !!on;
+    config.set('temporaryChat', next);
+    try {
+      await this.memoryManager?.conversation?.setTemporary?.(next);
+    } catch (e) { console.warn('[temp-chat] switch failed', e); }
+    // Keep the in-RAM engine memory in step with the switch. `persist` only
+    // governs its localStorage copy; the transcript itself is unaffected.
+    if (this.ai?.memory) this.ai.memory.persist = !next;
+    this.clearTranscript();
+    this.syncTempChatUI();
+    if (!next) this.restoreConversation();
+    this.syncChatSelector();
+    if (!quiet) {
+      this.toast(next ? 'info' : 'success', next
+        ? 'Temporary chat — nothing from here on is saved.'
+        : 'Chats are being saved again.');
+    }
+    return next;
+  }
+
+  /** Reflect the temporary flag in the banner, the toggle and the toolbar. */
+  syncTempChatUI() {
+    const on = !!config.get('temporaryChat');
+    const banner = $('temp-banner');
+    if (banner) banner.hidden = !on;
+    const tg = /** @type {any} */ ($('tg-temp-chat'));
+    if (tg) tg.checked = on;
+    const ac = /** @type {any} */ ($('tg-auto-capture'));
+    if (ac) ac.checked = config.get('memoryAutoCapture') !== false;
+    document.querySelector('.panel-tools')?.classList.toggle('temp-mode', on);
+  }
+
   clearTranscript() { $('transcript').innerHTML = ''; this.setCaption(''); }
   scrollTranscript() { const t = $('transcript'); t.scrollTop = t.scrollHeight; }
 
