@@ -7,7 +7,29 @@ Two ways to get a character, both fully offline.
 ## 1. The built-in anime character (default, no assets)
 
 `js/avatar/anime.js` generates the whole figure at runtime from numbers in
-that file. No GLB, no download, no third party. ~6,100 triangles.
+that file. No GLB, no download, no third party. ~3,120 triangles across 80
+meshes in the default configuration.
+
+> **It shipped broken once.** In `85da348` the anime style did not render at
+> all — the canvas was blank, which read as "the avatar was deleted".
+>
+> `_buildAnimeHead()` had replaced the legacy wire cage with a bare
+> `new T.Object3D()` and a comment claiming every caller would keep working
+> without a null check. That was wrong: `applyOutfit()` runs
+> `headWire.material.color.copy(c)` and `_pose()` runs
+> `headWire.material.opacity = …`. The first of those threw *inside* `init()`,
+> so the scene was never handed to the render loop. Geometry had built fine —
+> 80 meshes, 3,120 triangles — it was simply never drawn.
+>
+> The legacy body was never removed; it was only unreachable, because anime was
+> the default and anime crashed. **The fix is three lines**: `headWire` is an
+> invisible `Mesh` with a real material, and both call sites are now
+> null-safe. `tests/test-avatar-styles.mjs` builds BOTH styles through
+> `init()`, drives 90 frames, and exercises every style control — and it fails
+> if the bare-`Object3D` form comes back.
+>
+> The lesson worth keeping: a comment asserting "this is compatible" is not a
+> test. The compatibility claim here was false from the moment it was written.
 
 ### Why it was rebuilt
 
