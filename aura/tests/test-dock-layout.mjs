@@ -37,10 +37,19 @@ const dock = /<nav class="dock"[\s\S]*?<\/nav>/.exec(html);
 ok('dock nav exists', !!dock);
 const dockHtml = dock ? dock[0] : '';
 const labels = [...dockHtml.matchAll(/dock-lbl">([A-Z]+)</g)].map(m => m[1]);
-const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE'];
+const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE', 'DEV'];
 ok(`dock is exactly ${WANT.join(', ')}`,
   JSON.stringify(labels) === JSON.stringify(WANT), `got ${JSON.stringify(labels)}`);
-ok('no page links (<a>) left in the dock', !/\bhref=/.test(dockHtml));
+// DEV is the single sanctioned exception: it is a real page, added on request,
+// and it must be the ONLY link in the dock. Anything else creeping in as <a>
+// means the dock is drifting back into a page launcher.
+const links = [...dockHtml.matchAll(/<a\s[^>]*id="([^"]+)"/g)].map(m => m[1]);
+ok('the dock has exactly one page link, and it is DEV',
+  links.length === 1 && links[0] === 'dock-dev', links.join(', ') || 'none');
+ok('the DEV link points at /dev', /id="dock-dev"[^>]*href="\/dev"/.test(dockHtml));
+ok('every non-DEV dock entry is a panel button',
+  [...dockHtml.matchAll(/<button[^>]*>/g)].length === WANT.length - 1,
+  `${[...dockHtml.matchAll(/<button[^>]*>/g)].length} buttons`);
 
 /* ── 2. the pages themselves still exist ──────────────────────────────── */
 console.log('\n\x1b[36m▸ Pages still exist, entry points removed on purpose\x1b[0m');

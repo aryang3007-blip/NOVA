@@ -184,6 +184,11 @@ button { cursor: pointer; background: none; border: none; }
 .dock-btn:hover .dock-ico { filter: none; transform: scale(1.12); }
 .dock-btn.active { color: var(--accent); background: rgba(var(--accent-rgb), .12); }
 .dock-btn.active .dock-ico { filter: none; }
+/* The DEV entry is the dock's only navigation LINK (everything else switches a
+   panel). <a> needs text-decoration suppressed and, being a link, it should
+   not look identical to a state-bearing button. */
+.dock-page { text-decoration: none; }
+.dock-page:hover { border-color: rgba(var(--accent-rgb), .35); }
 .dock-btn.live { color: var(--danger); animation: livePulse 1.3s infinite; }
 .dock-btn.live .dock-ico { filter: none; }
 @keyframes livePulse { 0%,100% { background: rgba(255,84,112,.1); } 50% { background: rgba(255,84,112,.3); } }

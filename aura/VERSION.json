@@ -1,10 +1,42 @@
 {
- "version": "1.19.2",
+ "version": "1.19.3",
  "codename": "Dock Discipline",
  "date": "2026-12-03",
  "assertions": 4656,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.19.3",
+   "codename": "Phase 1 — The Avatar That Never Drew",
+   "date": "2026-12-03",
+   "headline": "The anime avatar never rendered a single frame: it crashed on the first material write after building its geometry. Fixed, with a test that fails if it ever happens again. Plus a full sitemap audit and a DEV entry in the dock.",
+   "changes": [
+    {
+     "kind": "fix",
+     "text": "**The anime avatar crashed before it ever drew.** `_buildAnimeHead()` replaced the legacy wire cage with a bare Object3D \"so callers keep working without a null check\" — but applyOutfit() and the per-frame pose both write `headWire.material.color` and `.material.opacity`. So init() threw on its first material pass, the scene was never added to the render loop, and the canvas stayed blank. Selecting the anime style therefore looked exactly like the avatar had been deleted. It is now an invisible Mesh with a real material, and both call sites are null-safe."
+    },
+    {
+     "kind": "note",
+     "text": "**The legacy body was never actually gone** — it just could not be reached, because the default style was anime and anime crashed. Switching Settings → Avatar → Style to legacy would have brought it back. Worth saying plainly: nothing was deleted, and the fix is three lines."
+    },
+    {
+     "kind": "fix",
+     "text": "**KEYS & SPEND was dead.** `js/main.js` imported `../ui/keys-spend.js`, which resolves to `/aura/ui/` — a directory that does not exist. The pane rendered only its own catch-block error. Now `./ui/keys-spend.js`, which is where the file actually lives."
+    },
+    {
+     "kind": "fix",
+     "text": "**/live returned 404.** The page is called AURA Live and is served at /screen; the natural URL was never aliased. Both work now."
+    },
+    {
+     "kind": "feature",
+     "text": "**DEV is in the left dock**, on request — the one page in a column of panels, marked with a divider and styled as a link. Every other dock entry still switches a panel."
+    },
+    {
+     "kind": "test",
+     "text": "`test-import-integrity.mjs` resolves all 284 relative imports across 108 files against their own directory, checks nothing escapes the served root, and validates every asset reference in all 11 HTML pages. This is the class of bug that boots fine, tests fine, and dies only when you click the one button. `test-avatar-styles.mjs` drives the real AvatarBody through init(), 90 frames and every style control for BOTH styles, with a stub renderer standing in for WebGL."
+    }
+   ]
+  },
   {
    "version": "1.19.2",
    "codename": "Phase 1 — Voice First, Chat Second",

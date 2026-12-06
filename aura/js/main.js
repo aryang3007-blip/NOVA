@@ -1902,7 +1902,7 @@ class AuraApp {
     const host = document.querySelector('#keys-spend');
     if (!host) return;
     try {
-      const { renderKeysSpend } = await import('../ui/keys-spend.js');
+      const { renderKeysSpend } = await import('./ui/keys-spend.js');   // js/main.js → js/ui/, not /ui/
       await renderKeysSpend(host, { toast: (kind, msg) => this.toast(kind, msg) });
     } catch (e) {
       host.textContent = `Keys & Spend unavailable: ${e?.message || e}`;

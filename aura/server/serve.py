@@ -389,7 +389,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /screen — AURA Live, the full screen-control page.
-        if path in ("/screen", "/screen/"):
+        # /live is kept as an alias: the page is CALLED "AURA Live" and that is
+        # the URL people type, bookmark and link to. It used to 404.
+        if path in ("/screen", "/screen/", "/live", "/live/"):
             if not _feature_on("page.live"):
                 return self._json({"ok": False, "message": "AURA Live is turned off in Master Controls.", "code": "feature_off"}, 404)
             try:

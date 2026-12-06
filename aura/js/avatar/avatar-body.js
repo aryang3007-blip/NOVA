@@ -593,9 +593,14 @@ export class AvatarBody {
     ANIME.addOutline(T, skull, { thickness: 1.045, color: 0x0d1a28, opacity: 0.6 });
     this.headMesh = skull;
 
-    // Legacy wire cage: kept as a no-op so setSolid() and any caller that
-    // touches headWire keeps working without a null check.
-    this.headWire = new T.Object3D();
+    // Legacy wire cage: kept as an INVISIBLE MESH rather than a bare
+    // Object3D. The first version used Object3D, which has no `.material` —
+    // so applyOutfit() and _pose() (both of which recolour/pulse
+    // `headWire.material`) threw on the very first frame and the anime body
+    // never rendered at all. A hidden mesh with a real material keeps every
+    // caller working without null-checks.
+    this.headWire = new T.Mesh(new T.BufferGeometry(),
+      new T.MeshBasicMaterial({ visible: false }));
     this.headWire.visible = false;
     hb.add(this.headWire);
 
@@ -712,8 +717,10 @@ export class AvatarBody {
     const pal = PALETTES[this.palette] || PALETTES.cyan;
     this.accent = pal.accent;
     const c = new THREE.Color(pal.accent);
-    this.headWire.material.color.copy(c);
-    for (const m of this.bodyMeshes) if (m.material.wireframe) m.material.color.copy(c);
+    // Optional: some styles have no wire cage. Never let a cosmetic recolour
+    // abort init() — that is how the anime body silently failed to build.
+    this.headWire?.material?.color?.copy?.(c);
+    for (const m of this.bodyMeshes) if (m.material?.wireframe) m.material.color.copy(c);
     for (const e of this.eyes) e.iris.material.color.copy(c);
     this.mouthMesh.material.color.copy(c);
     for (const b of this.brows) b.mesh.material.color.copy(c);
@@ -1051,7 +1058,7 @@ export class AvatarBody {
     const ei = .32 + this.energy * .5 + imp.pulse * .3;
     this.bodyMat.emissiveIntensity = ei;
     this.headMat.emissiveIntensity = ei + .05;
-    this.headWire.material.opacity = .18 + this.energy * .2;
+    if (this.headWire?.material) this.headWire.material.opacity = .18 + this.energy * .2;
     for (const m of this.bodyMeshes) if (m.material.wireframe) m.material.opacity = .14 + this.energy * .16;
 
     // ground rings

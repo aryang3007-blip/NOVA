@@ -136,6 +136,14 @@ try {
     <button id="dock-speak" class="dock-btn" data-flag="panel.voice" title="Toggle voice output (M)" aria-label="Toggle voice output">
       <span class="dock-ico">🔊</span><span class="dock-lbl">VOICE</span>
     </button>
+    <div class="dock-sep"></div>
+    <!-- The one PAGE in the dock, on request. It is an <a> because it navigates
+         rather than switching a panel; the dock's other entries set
+         data-panel. Distinguished visually by .dock-page. -->
+    <a id="dock-dev" class="dock-btn dock-page" href="/dev" title="Developer console — releases, diagnostics, audit"
+       aria-label="Open the developer console">
+      <span class="dock-ico">⌘</span><span class="dock-lbl">DEV</span>
+    </a>
   </nav>
 
   <!-- ─────── STAGE (avatar) ─────── -->
