@@ -25,6 +25,7 @@ if _AURA_ROOT not in _sys.path:
     _sys.path.insert(0, _AURA_ROOT)
 
 import http.server
+import ipaddress
 import socketserver
 import json
 import os
@@ -131,6 +132,10 @@ for a in args:
         PORT = int(a)
 
 TOKEN = secrets.token_urlsafe(24)
+# Voice has its OWN per-launch token. It is issued only to loopback callers of
+# /api/voice/token, so a LAN client cannot mint wake events with the desktop
+# token, and the wake service never needs the host's control credential.
+VOICE_TOKEN = secrets.token_urlsafe(24)
 
 OLLAMA_BASE = os.environ.get("AURA_OLLAMA", "http://localhost:11434")
 for i, a in enumerate(args):
@@ -166,7 +171,9 @@ except Exception:
 import time as _t_start
 import queue as _queue
 _START_TIME = _t_start.time()
-_VOICE_EVENT_QUEUE = _queue.Queue()
+# Bounded: an unauthenticated producer could previously fill this forever.
+# The consumer drains one event per poll, so 64 is far more than a burst.
+_VOICE_EVENT_QUEUE = _queue.Queue(maxsize=64)
 
 bridge = None
 if ALLOW_ACTIONS:
@@ -218,6 +225,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ".wasm": "application/wasm", ".json": "application/json",
         ".css": "text/css", ".svg": "image/svg+xml",
         ".task": "application/octet-stream", ".tflite": "application/octet-stream",
+        # Avatar / model assets. A dropped-in VRM or GLB must arrive with the
+        # right type or GLTFLoader and the browser both refuse it.
+        ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+        ".vrm": "model/gltf-binary", ".bin": "application/octet-stream",
+        ".hdr": "image/vnd.radiance", ".ktx2": "image/ktx2",
     }
 
     def __init__(self, *a, **kw):
@@ -236,8 +248,52 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             self.close_connection = True
 
+    def _local_client(self):
+        """True when the TCP peer is loopback. Uses the real socket peer, never
+        forwarding headers, so a LAN client cannot claim to be local."""
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback
+        except (ValueError, IndexError, TypeError):
+            return False
+
+    def _local_host(self):
+        """Also require a loopback Host header. A page on attacker.example can
+        point DNS at 127.0.0.1; its Host header no longer matches, so it cannot
+        collect a credential through DNS rebinding."""
+        try:
+            host = urlparse("//" + (self.headers.get("Host") or "")).hostname
+            if not host:
+                return False
+            if host.lower() == "localhost":
+                return True
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
     def _authed(self):
-        return self.headers.get("X-AURA-Token") == TOKEN
+        return secrets.compare_digest(
+            self.headers.get("X-AURA-Token", "").encode(), TOKEN.encode())
+
+    def _voice_authed(self):
+        return secrets.compare_digest(
+            self.headers.get("X-AURA-Voice-Token", "").encode(), VOICE_TOKEN.encode())
+
+    def _db_gate(self):
+        """Guard every /api/db/* route. Returns a JSON error tuple, or None to
+        continue.
+
+        The vault lives under /api/db/, so this was previously readable by any
+        LAN client with no credential at all. The token is the host token from
+        /api/db/token (loopback-only). Loopback callers without a token are
+        still refused — otherwise the gate would be decorative on the host.
+        """
+        if not ALLOW_ACTIONS:
+            return {"ok": False, "code": "actions_disabled",
+                    "message": "Actions disabled. Restart with --allow-actions"}, 403
+        if not self._authed():
+            return {"ok": False, "code": "bad_token",
+                    "message": "Database requires the local host token (/api/db/token)."}, 401
+        return None
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -281,8 +337,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        # ── /api/db/token — credential for the /api/db/* persistence routes.
+        #    Deliberately the SAME host token rather than a second secret: one
+        #    credential keeps the browser, OSINT page and tests consistent, and
+        #    it is still loopback-only so LAN clients cannot mint one.
+        if path == "/api/db/token":
+            if not ALLOW_ACTIONS:
+                return self._json({"ok": False, "message": "Actions disabled. Restart with --allow-actions"}, 403)
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Database is local only."}, 403)
+            return self._json({"ok": True, "token": TOKEN})
+
         # ── Database & Persistence API
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             q = parse_qs(urlparse(self.path).query)
             try:
                 data, code = PersistenceAPIHandler.handle_get(path, q)
@@ -319,7 +389,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /screen — AURA Live, the full screen-control page.
-        if path in ("/screen", "/screen/"):
+        # /live is kept as an alias: the page is CALLED "AURA Live" and that is
+        # the URL people type, bookmark and link to. It used to 404.
+        if path in ("/screen", "/screen/", "/live", "/live/"):
             if not _feature_on("page.live"):
                 return self._json({"ok": False, "message": "AURA Live is turned off in Master Controls.", "code": "feature_off"}, 404)
             try:
@@ -394,6 +466,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /osint — OSINT workspace (self-audit, entity/infra, claim verify).
+        # ── /phase0 ── the Phase 0 archive: a standalone document page that
+        #    explains how NOVA came to exist. Its own visual language on
+        #    purpose; it is a record, not a cockpit.
+        if path in ("/phase0", "/phase0/", "/archive", "/archive/"):
+            try:
+                with open(os.path.join(ROOT, "phase0.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"phase0 page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if path in ("/osint", "/osint/"):
             if not _feature_on("page.osint"):
                 return self._json({"ok": False, "message": "OSINT workspace is turned off in Master Controls.", "code": "feature_off"}, 404)
@@ -609,7 +698,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ollama_st = {"running": st.get("running", False), "models": st.get("names", [])}
 
             wake_st = getattr(self.server, "_wake_status", {"status": "ONLINE", "engine": "openWakeWord / Whisper"})
-            paired_count = len(devices.PAIRED) if devices else 0
+            # devices tracks its registry in _devices and exposes it through
+            # status(); there is no PAIRED attribute (this used to raise
+            # AttributeError and kill /api/health with an empty 500).
+            try:
+                paired_count = int(devices.status().get("count", 0)) if devices else 0
+            except Exception:
+                paired_count = 0
             doc_avail = bool(docbuilder)
 
             return self._json({
@@ -644,8 +739,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "devices": [], "message": str(e)})
 
+        # ── /api/voice/token — the wake service (and the local wake engine)
+        #    fetch this. Loopback + loopback Host only: a LAN browser cannot
+        #    obtain it, so it cannot forge wake events.
+        if path == "/api/voice/token":
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Voice service is local only."}, 403)
+            return self._json({"ok": True, "token": VOICE_TOKEN})
+
         # ── /api/voice/events — Event stream polling for local Python voice service
         if path == "/api/voice/events":
+            if not self._voice_authed():
+                return self._json({"ok": False, "message": "Invalid voice token."}, 401)
             try:
                 ev = _VOICE_EVENT_QUEUE.get(timeout=10.0)
                 return self._json({"ok": True, "event": ev})
@@ -657,6 +762,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/token":
             if not ALLOW_ACTIONS:
                 return self._json({"ok": False, "message": "Actions disabled. Restart with --allow-actions"}, 403)
+            # LAN companions must never receive the host's control token. The
+            # phone flow uses /api/device/* and its own pairing token, so this
+            # does not affect pairing.
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Host actions require localhost."}, 403)
             return self._json({"ok": True, "token": TOKEN})
 
         # ── Real system metrics. Browsers cannot read CPU/RAM, so the UI
@@ -865,6 +975,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "message": f"Database error: {e}"}, 500)
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             body = self._read_body(limit=5 << 20)
             try:
                 p = json.loads(body or b"{}")
@@ -896,20 +1009,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"ok": False}, 400)
 
         # ── /api/voice/wake — Endpoint for Python wake_service.py
+        #    Requires the voice token: wake events trigger commands, so an
+        #    anonymous LAN POST must not be able to synthesise one.
         if path == "/api/voice/wake":
+            if not self._voice_authed():
+                return self._json({"ok": False, "message": "Invalid voice token."}, 401)
             body = self._read_body()
             if body is None:
                 return self._json({"ok": False, "message": "Payload too large"}, 413)
             try:
                 payload = json.loads(body or b"{}")
+                if not isinstance(payload, dict):
+                    return self._json({"ok": False, "message": "Payload must be an object."}, 400)
             except Exception:
                 return self._json({"ok": False, "message": "Bad JSON"}, 400)
 
             p_type = payload.get("type", "wake_detected")
             phrase = payload.get("phrase", "Hey Nova")
-            score = float(payload.get("score", 1.0))
+            # Validated: a non-numeric score used to raise ValueError and drop
+            # the connection instead of answering 400.
+            try:
+                score = float(payload.get("score", 1.0))
+            except (TypeError, ValueError):
+                return self._json({"ok": False, "message": "score must be a number."}, 400)
             source = payload.get("source", "openwakeword")
-            ts = float(payload.get("timestamp", _t_start.time()))
+            try:
+                ts = float(payload.get("timestamp", _t_start.time()))
+            except (TypeError, ValueError):
+                ts = _t_start.time()
 
             # Debounce protection (ignore duplicate wake events within 1.2s)
             last_ts = getattr(self.server, "_last_wake_ts", 0.0)
@@ -926,7 +1053,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "transcript": payload.get("transcript", ""),
                 "command": payload.get("command", "")
             }
-            _VOICE_EVENT_QUEUE.put(ev)
+            try:
+                _VOICE_EVENT_QUEUE.put_nowait(ev)
+            except _queue.Full:
+                # Nobody is polling. Drop the event rather than block the
+                # request thread forever; say so honestly instead of lying.
+                return self._json({"ok": False, "code": "queue_full",
+                                   "message": "Wake event dropped: no consumer is polling."}, 503)
             _log(c(32, f"  🎙 WAKE EVENT RECEIVED: {phrase} (score: {score:.2f}, source: {source})"))
             return self._json({"ok": True, "message": "Wake event queued"})
 
@@ -1109,6 +1242,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_DELETE(self):
         path = urlparse(self.path).path
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             q = parse_qs(urlparse(self.path).query)
             body = self._read_body()
             try:

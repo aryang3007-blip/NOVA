@@ -9,6 +9,7 @@
  */
 
 import { localActions } from './actions/local-actions.js';
+import { dbFetch } from './core/db-token.js';
 
 const $ = (id) => /** @type {any} */ (document.getElementById(id));
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -56,12 +57,13 @@ async function init() {
 }
 
 /* ── generic helpers ────────────────────────────────────────────────── */
+// /api/db/osint/* is token-gated like every other /api/db/* route.
 async function q(path) {
-  const r = await fetch(path, { cache: 'no-store' });
+  const r = await dbFetch(path, { cache: 'no-store' });
   return r.json();
 }
 async function postQ(path, body) {
-  const r = await fetch(path, { method: 'POST',
+  const r = await dbFetch(path, { method: 'POST',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
   return r.json();
 }

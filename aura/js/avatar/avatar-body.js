@@ -23,6 +23,7 @@
 import { bus, EV } from '../core/bus.js';
 import { state } from '../core/state.js';
 import { config } from '../core/config.js';
+import * as ANIME from './anime.js';
 import { OUTFITS, PALETTES, buildOutfit, buildAccessory,
          buildHair, applyBodyPreset } from './outfits.js';
 
@@ -91,6 +92,13 @@ export class AvatarBody {
     this.hair = config.get('avatarHair') || 'short';
     this.hairColor = config.get('avatarHairColor') || 'match';
     this.bodyType = config.get('avatarBodyType') || 'neutral';
+    /**
+     * 'anime'  — swept anatomy + cel shading + toon outline (the good one)
+     * 'legacy' — the original 19-capsule primitive body
+     * Anyone can flip it back in Settings; the capsule path is untouched.
+     */
+    this.style = config.get('avatarStyle') || 'anime';
+    this.toonGrad = null;
   }
 
   async init() {
@@ -120,8 +128,13 @@ export class AvatarBody {
 
     this._lights();
     this._buildSkeleton();
-    this._buildBody();
-    this._buildHead();
+    if (this.style === 'anime') {
+      this._buildAnimeBody();
+      this._buildAnimeHead();
+    } else {
+      this._buildBody();
+      this._buildHead();
+    }
     this._buildGround();
     this._buildParticles();
     this.applyOutfit(this.outfit, this.palette);
@@ -477,6 +490,167 @@ export class AvatarBody {
     mg.add(this.mouthInner);
   }
 
+  /**
+   * ANIME BODY — swept surfaces instead of capsules.
+   *
+   * Same 19 bones, same names, same positions: this only changes the MESH
+   * parented to each bone. That is why every animation, gesture, pose and
+   * test keeps working untouched — `renderPose()` still moves groups called
+   * `upperArmL`, it just moves a real arm now instead of a tube.
+   */
+  _buildAnimeBody() {
+    const T = THREE;
+    if (!this.toonGrad) this.toonGrad = ANIME.toonGradientMap(T, 3);
+
+    const skin = ANIME.toonMaterial(T, 0xe8b9a0, { gradientMap: this.toonGrad });
+    const cloth = ANIME.toonMaterial(T, 0x2a3a52, { gradientMap: this.toonGrad });
+    this.skinMat = skin;
+    this.bodyMat = cloth;
+    this.bodyMeshes = [];
+    this.wireMeshes = [];
+
+    const outward = (mesh) => {
+      ANIME.addOutline(T, mesh, { thickness: 1.055, color: 0x0d1a28, opacity: 0.75 });
+      if (mesh.material && mesh.material.emissive) mesh.material.emissiveIntensity = 0.05;
+      this.bodyMeshes.push(mesh);
+      return mesh;
+    };
+
+    const limb = (bone, profile, mat, { baseY = 0, mirrorX = 0,
+                                        scale = 1, subdiv = 3 } = {}) => {
+      const g = ANIME.sweptGeometry(T, ANIME.smoothPath(profile, subdiv),
+                                    { radialSegments: 18 });
+      const m = new T.Mesh(g, mat);
+      m.position.y = baseY;
+      m.position.x = mirrorX;
+      if (scale !== 1) m.scale.setScalar(scale);
+      this.bones[bone].add(m);
+      return outward(m);
+    };
+
+    // Torso spans hips→chest, so it hangs off the spine and the chest bone
+    // carries only the upper block. Splitting it keeps the waist bend natural.
+    const torso = ANIME.sweptGeometry(
+      T, ANIME.smoothPath(ANIME.TORSO_PROFILE.filter(r => r.y <= 0.20), 3),
+      { radialSegments: 24 });
+    const torsoMesh = new T.Mesh(torso, cloth);
+    torsoMesh.position.y = -0.02;
+    this.bones.hips.add(torsoMesh);
+    outward(torsoMesh);
+    this.parts.torso = torsoMesh;
+
+    const chest = ANIME.sweptGeometry(
+      T, ANIME.smoothPath(ANIME.TORSO_PROFILE.filter(r => r.y >= 0.18), 3),
+      { radialSegments: 24 });
+    const chestMesh = new T.Mesh(chest, cloth);
+    chestMesh.position.y = 0.20;
+    this.bones.chest.add(chestMesh);
+    outward(chestMesh);
+    this.parts.chest = chestMesh;
+
+    limb('neck', ANIME.NECK_PROFILE, skin, { baseY: 0, subdiv: 2 });
+
+    for (const s of ['L', 'R']) {
+      const sign = s === 'L' ? 1 : -1;
+      // Deltoid is part of the upper-arm sweep now, so the shoulder reads as
+      // a continuous joint rather than a ball with a tube pushed into it.
+      limb(`upperArm${s}`, ANIME.UPPER_ARM_PROFILE, skin, { baseY: 0.055 });
+      limb(`foreArm${s}`, ANIME.FORE_ARM_PROFILE, skin, { baseY: 0.005 });
+      const palm = limb(`hand${s}`, ANIME.PALM_PROFILE, skin, { baseY: 0.0, subdiv: 2 });
+      palm.scale.set(1.0, 1.0, 1.15);
+
+      limb(`thigh${s}`, ANIME.THIGH_PROFILE, cloth, { baseY: 0.06 });
+      limb(`shin${s}`, ANIME.SHIN_PROFILE, cloth, { baseY: 0.0 });
+      const foot = ANIME.sweptGeometry(T, ANIME.smoothPath(ANIME.FOOT_PROFILE, 2),
+                                       { radialSegments: 14 });
+      const fm = new T.Mesh(foot, ANIME.toonMaterial(T, 0x1b2436,
+                                                     { gradientMap: this.toonGrad }));
+      this.bones[`foot${s}`].add(fm);
+      outward(fm);
+    }
+  }
+
+  /**
+   * ANIME HEAD — real cranium + tapering jaw, and a face that sits ON the
+   * surface. The old head was an icosahedron with flat discs floating in
+   * front of it; that is why it read as a helmet.
+   *
+   * The public hooks the animation code drives (`headMesh`, `mouthMesh`,
+   * `mouthGroup`, `eyes[]`, `pupils[]`, `lids[]`, `brows[]`) are all
+   * preserved so `renderPose()` needs no changes.
+   */
+  _buildAnimeHead() {
+    const T = THREE;
+    const hb = this.bones.head;
+    if (!this.toonGrad) this.toonGrad = ANIME.toonGradientMap(T, 3);
+
+    const skullGeo = ANIME.sweptGeometry(
+      T, ANIME.smoothPath(ANIME.HEAD_PROFILE, 3), { radialSegments: 26 });
+    this.headMat = ANIME.toonMaterial(T, 0xe8b9a0, { gradientMap: this.toonGrad });
+    const skull = new T.Mesh(skullGeo, this.headMat);
+    skull.position.y = 0.02;
+    hb.add(skull);
+    ANIME.addOutline(T, skull, { thickness: 1.045, color: 0x0d1a28, opacity: 0.6 });
+    this.headMesh = skull;
+
+    // Legacy wire cage: kept as an INVISIBLE MESH rather than a bare
+    // Object3D. The first version used Object3D, which has no `.material` —
+    // so applyOutfit() and _pose() (both of which recolour/pulse
+    // `headWire.material`) threw on the very first frame and the anime body
+    // never rendered at all. A hidden mesh with a real material keeps every
+    // caller working without null-checks.
+    this.headWire = new T.Mesh(new T.BufferGeometry(),
+      new T.MeshBasicMaterial({ visible: false }));
+    this.headWire.visible = false;
+    hb.add(this.headWire);
+
+    // Eyes: anime shape, seated slightly proud of the cheek so they do not
+    // clip into the skull as the head turns.
+    this.eyes = []; this.pupils = []; this.lids = []; this.brows = [];
+    for (const side of [-1, 1]) {
+      const eye = ANIME.buildAnimeEye(T, { irisColor: 0x5ceaff });
+      eye.group.position.set(side * 0.048, 0.018, 0.088);
+      eye.group.rotation.y = side * 0.30;
+      eye.group.scale.setScalar(0.92);
+      hb.add(eye.group);
+      this.eyes.push({ group: eye.group, iris: eye.iris, pupil: eye.pupil });
+      this.pupils.push(eye.pupil);
+      // A single lid per eye, driven the same way as before (visible when shut).
+      const lid = new T.Mesh(
+        new T.CircleGeometry(0.030, 18),
+        new T.MeshBasicMaterial({ color: 0xe8b9a0 }));
+      lid.position.set(side * 0.048, 0.020, 0.094);
+      lid.rotation.y = side * 0.30;
+      lid.visible = false;
+      hb.add(lid);
+      this.lids.push([{ mesh: lid, dir: side }]);
+
+      // Brows: thin tapered quads above the eye, not glowing torus arcs.
+      const browShape = new T.Shape();
+      browShape.moveTo(-0.028, 0);
+      browShape.quadraticCurveTo(0, 0.009, 0.028, 0.001);
+      browShape.quadraticCurveTo(0, 0.004, -0.028, -0.005);
+      const brow = new T.Mesh(
+        new T.ShapeGeometry(browShape, 10),
+        new T.MeshBasicMaterial({ color: 0x2a3550 }));
+      brow.position.set(side * 0.050, 0.070, 0.093);
+      brow.rotation.y = side * 0.30;
+      hb.add(brow);
+      this.brows.push({ mesh: brow, side, baseY: 0.070 });
+    }
+
+    // Mouth: a curve that opens into a lens, so lip-sync still drives
+    // mouthMesh.scale exactly as it always did.
+    const m = ANIME.buildAnimeMouth(T, { width: 0.042 });
+    m.group.position.set(0, -0.088, 0.096);
+    hb.add(m.group);
+    this.mouthGroup = m.group;
+    this.mouthMesh = m.line;
+    this.mouthInner = m.open;
+    // The legacy pose code drove scale from mouth.w/.h; keep those honest.
+    this.mouthMesh.userData.baseWidth = 0.042;
+  }
+
   _buildGround() {
     this.groundRing = new THREE.Mesh(
       new THREE.RingGeometry(.3, .42, 64),
@@ -543,8 +717,10 @@ export class AvatarBody {
     const pal = PALETTES[this.palette] || PALETTES.cyan;
     this.accent = pal.accent;
     const c = new THREE.Color(pal.accent);
-    this.headWire.material.color.copy(c);
-    for (const m of this.bodyMeshes) if (m.material.wireframe) m.material.color.copy(c);
+    // Optional: some styles have no wire cage. Never let a cosmetic recolour
+    // abort init() — that is how the anime body silently failed to build.
+    this.headWire?.material?.color?.copy?.(c);
+    for (const m of this.bodyMeshes) if (m.material?.wireframe) m.material.color.copy(c);
     for (const e of this.eyes) e.iris.material.color.copy(c);
     this.mouthMesh.material.color.copy(c);
     for (const b of this.brows) b.mesh.material.color.copy(c);
@@ -582,6 +758,31 @@ export class AvatarBody {
    * @param {string} [hairId]
    * @param {string} [colorId]
    */
+  /**
+   * Anime hair: a skull-hugging cap plus flat tapered strands. The legacy
+   * `buildHair()` in outfits.js places primitives against the OLD head's
+   * dimensions, so reusing it here would float the hair off the new skull.
+   */
+  _buildAnimeHairMeshes() {
+    if (!THREE || !this.bones?.head) return [];
+    if (!this.hair || this.hair === 'none') return [];
+    // Palette "match" follows the accent colour, same rule as outfits.js.
+    const PALETTES = {
+      cyan: 0x38bdf8, amber: 0xffb84d, crimson: 0xff5470,
+      emerald: 0x34d399, violet: 0xa78bfa,
+    };
+    const base = PALETTES[this.palette] || PALETTES.cyan;
+    const col = this.hairColor === 'match' ? base
+      : ({ black: 0x1a1f2b, brown: 0x4a3728, blonde: 0xd9b26a,
+           white: 0xe8ecf2, blue: 0x2a3550, pink: 0xd4779c,
+           red: 0xa33d3d, violet: 0x8b6bb1, green: 0x3f7a5c,
+         }[this.hairColor] ?? base);
+
+    const group = ANIME.buildAnimeHair(THREE, this.hair, col);
+    this.bones.head.add(group);
+    return [group];
+  }
+
   applyHair(hairId, colorId) {
     if (!THREE) return false;
     if (hairId !== undefined && hairId !== null) this.hair = hairId;
@@ -589,7 +790,9 @@ export class AvatarBody {
     for (const m of this.hairMeshes || []) {
       m.parent?.remove(m); m.geometry?.dispose(); m.material?.dispose();
     }
-    this.hairMeshes = buildHair(THREE, this.bones, this.hair, this.hairColor, this.palette);
+    this.hairMeshes = (this.style === 'anime')
+      ? this._buildAnimeHairMeshes()
+      : buildHair(THREE, this.bones, this.hair, this.hairColor, this.palette);
     config.set({ avatarHair: this.hair, avatarHairColor: this.hairColor });
     state.set({ avatarHair: this.hair });
     bus.emit('avatar:appearance', { hair: this.hair, hairColor: this.hairColor, bodyType: this.bodyType });
@@ -825,20 +1028,37 @@ export class AvatarBody {
     }
     for (let i = 0; i < this.brows.length; i++) {
       const br = this.brows[i];
-      br.mesh.position.y = br.baseY + e.brow * .05;
-      br.mesh.rotation.z = Math.PI * .15 + e.browTilt * .5 * br.side;
+      // The anime brow is authored flat and sits ON the face, so it only
+      // lifts a little and tilts for expression — the legacy +PI/6 rotation
+      // would stand it up off the forehead.
+      const lift = this.style === 'anime' ? .012 : .05;
+      br.mesh.position.y = br.baseY + e.brow * lift;
+      br.mesh.rotation.z = this.style === 'anime'
+        ? e.browTilt * .55 * br.side
+        : Math.PI * .15 + e.browTilt * .5 * br.side;
     }
-    const mW = .09 * this.mouth.w, mH = Math.max(.009, this.mouth.h * .1);
-    this.mouthMesh.scale.set(mW, mH, 1);
-    this.mouthInner.scale.set(mW * .88, mH * .8, 1);
-    this.mouthInner.material.opacity = Math.min(.95, this.mouth.h * 1.6);
+    if (this.style === 'anime') {
+      // The anime mouth is authored at real size (4.2cm wide), so it scales
+      // around 1.0 rather than the legacy .09 factor. `open` drives the
+      // aperture; the line stays put.
+      const w = 0.85 + this.mouth.w * 0.3;
+      const h = 0.15 + this.mouth.h * 1.15;
+      this.mouthMesh.scale.set(w, 1, 1);
+      this.mouthInner.scale.set(w, Math.max(0.05, h), 1);
+      this.mouthInner.material.opacity = Math.min(.95, .25 + this.mouth.h * 1.2);
+    } else {
+      const mW = .09 * this.mouth.w, mH = Math.max(.009, this.mouth.h * .1);
+      this.mouthMesh.scale.set(mW, mH, 1);
+      this.mouthInner.scale.set(mW * .88, mH * .8, 1);
+      this.mouthInner.material.opacity = Math.min(.95, this.mouth.h * 1.6);
+    }
     this.mouthGroup.rotation.x = -this.mouth.curve * .2;
 
     // ── materials pulse with energy
     const ei = .32 + this.energy * .5 + imp.pulse * .3;
     this.bodyMat.emissiveIntensity = ei;
     this.headMat.emissiveIntensity = ei + .05;
-    this.headWire.material.opacity = .18 + this.energy * .2;
+    if (this.headWire?.material) this.headWire.material.opacity = .18 + this.energy * .2;
     for (const m of this.bodyMeshes) if (m.material.wireframe) m.material.opacity = .14 + this.energy * .16;
 
     // ground rings

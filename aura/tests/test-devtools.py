@@ -36,11 +36,14 @@ def sec(t):
 
 sec("SITEMAP")
 pages = devtools.sitemap()
-ok("9 pages registered", len(pages) == 9, str(len(pages)))
+ok("9 pages registered (incl. the Phase 0 archive)", len(pages) == 9, str(len(pages)))
 paths = {p["path"] for p in pages}
-for want in ("/", "/dev", "/screen", "/osint", "/games", "/models", "/db",
-             "/controls", "/phone"):
+for want in ("/", "/screen", "/osint", "/games", "/models", "/db",
+             "/controls", "/phone", "/phase0"):
     ok("has %s" % want, want in paths)
+# /dev is deliberately absent — the sitemap lives ON /dev, so linking to
+# itself is noise. Guard it so it does not creep back.
+ok("/dev not listed (you are already on it)", "/dev" not in paths)
 ok("shape path+label+icon+flag+on",
    all(all(k in p for k in ("path", "label", "icon", "flag", "on"))
        for p in pages))

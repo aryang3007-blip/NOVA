@@ -62,24 +62,33 @@ class MemoryRepository:
     def get_messages(self, session_id: Optional[str] = None, limit: int = 160) -> List[Dict[str, Any]]:
         conn = self.manager.get_connection()
         cursor = conn.cursor()
+        # NEWEST-first inside, then re-sorted ascending: taking the first
+        # `limit` rows in ASC order returned the OLDEST messages, so a
+        # conversation longer than `limit` showed stale history and hid the
+        # latest turns. rowid breaks ties between messages sharing a
+        # timestamp, which real sessions do.
         if session_id:
             cursor.execute(
                 """
-                SELECT id, session_id, role, content, pinned, edited_at, created_at
-                FROM conversation_messages
-                WHERE session_id = ?
-                ORDER BY created_at ASC
-                LIMIT ?;
+                SELECT * FROM (
+                    SELECT id, session_id, role, content, pinned, edited_at, created_at
+                    FROM conversation_messages
+                    WHERE session_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                ) ORDER BY created_at ASC, rowid ASC;
                 """,
                 (session_id, limit)
             )
         else:
             cursor.execute(
                 """
-                SELECT id, session_id, role, content, pinned, edited_at, created_at
-                FROM conversation_messages
-                ORDER BY created_at ASC
-                LIMIT ?;
+                SELECT * FROM (
+                    SELECT id, session_id, role, content, pinned, edited_at, created_at
+                    FROM conversation_messages
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                ) ORDER BY created_at ASC, rowid ASC;
                 """,
                 (limit,)
             )

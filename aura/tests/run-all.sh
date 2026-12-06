@@ -76,6 +76,15 @@ for t in test-architecture test-core test-providers test-actions \
 done
 
 run test-module-parse node --experimental-vm-modules tests/test-module-parse.mjs
+run test-sitemap-animation node tests/test-sitemap-animation.mjs
+run test-dock-layout node tests/test-dock-layout.mjs
+run test-phase0-thread node tests/test-phase0-thread.mjs
+run test-avatar-anime node tests/test-avatar-anime.mjs
+run test-failover-models node tests/test-failover-models.mjs
+run test-temporary-chat node tests/test-temporary-chat.mjs
+run test-temp-chat-ui node tests/test-temp-chat-ui.mjs
+run test-avatar-styles node tests/test-avatar-styles.mjs
+run test-import-integrity node tests/test-import-integrity.mjs
 
 PORT=8000
 if ! curl -s -o /dev/null --max-time 2 "http://localhost:$PORT/"; then
@@ -92,6 +101,9 @@ run test-search-automation python3 tests/test-search-automation.py
 run test-server-resilience python3 tests/test-server-resilience.py
 run test-windows-console python3 tests/test-windows-console.py
 run test-bridge-security python3 tests/test-bridge-security.py
+run test-host-voice-security python3 tests/test-host-voice-security.py
+run test-master-matrix python3 tests/test-master-matrix.py
+run test-history-order python3 tests/test-history-order.py
 run test-server-concurrency python3 tests/test-server-concurrency.py
 run test-docgen python3 tests/test-docgen.py
 run test-features python3 tests/test-features.py

@@ -293,6 +293,21 @@ export class AIEngine {
     if (this.memoryManager) {
       try {
         this.memoryManager.conversation.addUser(input);
+
+        // ── IMPORTANCE-GATED CAPTURE ──────────────────────────────────────
+        // A temporary chat is not written to the database, but it must not be
+        // amnesiac: if the user says something durable ("my name is…", "I
+        // prefer 24-hour time"), that single fact is worth keeping. This is
+        // the ONLY path from a throwaway conversation into long-term memory,
+        // which is why shouldRemember() exists rather than saving every turn.
+        if (config.get('memoryAutoCapture') !== false
+            && this.memoryManager.shouldRemember?.(input)) {
+          this.memoryManager.preferences
+            ?.set?.('note.' + Date.now().toString(36), input.trim(), { source: 'chat' })
+            .catch(() => {});
+          bus.emit('memory:captured', { text: input.trim() });
+        }
+
         this._memoryContext = await this.memoryManager.buildContext(input);
         // "I remember…" hook: only prefs this message demonstrably uses.
         const hits = this.memoryManager.preferences?.relevant?.(input) || [];

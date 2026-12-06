@@ -120,29 +120,6 @@ try {
     <button class="dock-btn" data-panel="vision" data-flag="panel.vision" title="Vision &amp; gestures" aria-label="Vision panel">
       <span class="dock-ico">👁</span><span class="dock-lbl">VISION</span>
     </button>
-    <a class="dock-btn" href="/screen" id="dock-live" data-flag="page.live"
-       title="AURA Live — full screen control page" aria-label="AURA Live">
-      <span class="dock-ico">🖵</span><span class="dock-lbl">LIVE</span>
-    </a>
-    <a class="dock-btn" href="/osint" id="dock-osint" data-flag="page.osint"
-       title="OSINT — real-world investigations" aria-label="OSINT workspace">
-      <span class="dock-ico">🛰</span><span class="dock-lbl">OSINT</span>
-    </a>
-    <a class="dock-btn" href="/games" id="dock-games" data-flag="page.games"
-      title="Game Studio" aria-label="Game Studio">
-      <span class="dock-ico">🎮</span><span class="dock-lbl">GAMES</span>
-    </a>
-    <a class="dock-btn" href="/forge" id="dock-forge" data-flag="page.games"
-      title="Game Forge — build a real game from a description" aria-label="Game Forge">
-      <span class="dock-ico">🛠</span><span class="dock-lbl">FORGE</span>
-    </a>
-    <a class="dock-btn" href="/models" id="dock-models" data-flag="page.models3d"
-      title="3D Models" aria-label="3D Models">
-      <span class="dock-ico">🧊</span><span class="dock-lbl">3D</span>
-    </a>
-    <button class="dock-btn" data-panel="devconsole" data-flag="panel.dev" title="Developer console — how AURA thinks" aria-label="Developer console">
-      <span class="dock-ico">⌬</span><span class="dock-lbl">DEV</span>
-    </button>
     <button class="dock-btn" data-panel="ops" data-flag="panel.system" title="System center — telemetry, memory, diagnostics" aria-label="System center">
       <span class="dock-ico">◈</span><span class="dock-lbl">SYSTEM</span>
     </button>
@@ -159,6 +136,14 @@ try {
     <button id="dock-speak" class="dock-btn" data-flag="panel.voice" title="Toggle voice output (M)" aria-label="Toggle voice output">
       <span class="dock-ico">🔊</span><span class="dock-lbl">VOICE</span>
     </button>
+    <div class="dock-sep"></div>
+    <!-- The one PAGE in the dock, on request. It is an <a> because it navigates
+         rather than switching a panel; the dock's other entries set
+         data-panel. Distinguished visually by .dock-page. -->
+    <a id="dock-dev" class="dock-btn dock-page" href="/dev" title="Developer console — releases, diagnostics, audit"
+       aria-label="Open the developer console">
+      <span class="dock-ico">⌘</span><span class="dock-lbl">DEV</span>
+    </a>
   </nav>
 
   <!-- ─────── STAGE (avatar) ─────── -->
@@ -206,13 +191,24 @@ try {
       <header class="panel-h">
         <h2>CONVERSATION</h2>
         <div class="panel-tools">
+          <!-- The chat picker is only meaningful when chats are actually kept.
+               In temporary mode it would be a list of everything EXCEPT what
+               you are looking at, so it hides rather than taunting you. -->
           <select id="sel-chat" class="chat-sel" title="Switch chat"></select>
           <button id="btn-newchat" class="mini-btn" title="New chat">＋</button>
           <button id="btn-delchat" class="mini-btn" title="Delete this chat">🗑</button>
           <button id="btn-export" class="mini-btn" title="Export transcript">⤓</button>
-          <button id="btn-clear" class="mini-btn" title="Clear memory">⌫</button>
+          <button id="btn-clear" class="mini-btn" title="Clear transcript">⌫</button>
         </div>
       </header>
+
+      <!-- Temporary-chat banner. Hidden unless the chat is temporary; it is the
+           one place that states plainly what is and is not being written. -->
+      <div id="temp-banner" class="temp-banner" hidden>
+        <span class="temp-dot" aria-hidden="true"></span>
+        <span class="temp-text">Temporary chat — this conversation is not saved</span>
+        <button id="btn-temp-off" class="temp-off" title="Save chats again">SAVE CHATS</button>
+      </div>
 
       <div id="transcript" class="transcript" role="log" aria-live="polite" aria-label="Conversation transcript"></div>
 
@@ -557,19 +553,21 @@ try {
       <button id="btn-settings-close" class="icon-btn" aria-label="Close settings">✕</button>
     </header>
 
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="ai" data-flag="ui.ai" role="tab">AI CORE</button>
-      <button class="tab" data-tab="voice" data-flag="ui.voice" role="tab">VOICE</button>
-      <button class="tab" data-tab="vision" data-flag="ui.vision" role="tab">VISION</button>
-      <button class="tab" data-tab="ui" data-flag="ui.interface" role="tab">INTERFACE</button>
-      <button class="tab" data-tab="connect" data-flag="ui.connect" role="tab">CONNECT</button>
-      <button class="tab" data-tab="devices" data-flag="ui.devices" role="tab">DEVICES</button>
-      <button class="tab" data-tab="appearance" data-flag="ui.appearance" role="tab">APPEARANCE</button>
-      <button class="tab" data-tab="memory" data-flag="ui.memory" role="tab">MEMORY</button>
-      <button class="tab" data-tab="avatar" data-flag="ui.avatar" role="tab">AVATAR</button>
-      <button class="tab" data-tab="desktop" data-flag="ui.desktop" role="tab">DESKTOP</button>
-      <button class="tab" data-tab="keys" data-flag="ui.keys" role="tab">KEYS &amp; SPEND</button>
-      <button class="tab" data-tab="about" data-flag="ui.about" role="tab">ABOUT</button>
+
+    <div class="settings-main">
+    <nav class="stab-bar" role="tablist">
+      <button class="stab active" data-tab="ai" data-flag="ui.ai" role="tab">AI CORE</button>
+      <button class="stab" data-tab="voice" data-flag="ui.voice" role="tab">VOICE</button>
+      <button class="stab" data-tab="vision" data-flag="ui.vision" role="tab">VISION</button>
+      <button class="stab" data-tab="ui" data-flag="ui.interface" role="tab">INTERFACE</button>
+      <button class="stab" data-tab="connect" data-flag="ui.connect" role="tab">CONNECT</button>
+      <button class="stab" data-tab="devices" data-flag="ui.devices" role="tab">DEVICES</button>
+      <button class="stab" data-tab="appearance" data-flag="ui.appearance" role="tab">APPEARANCE</button>
+      <button class="stab" data-tab="memory" data-flag="ui.memory" role="tab">MEMORY</button>
+      <button class="stab" data-tab="avatar" data-flag="ui.avatar" role="tab">AVATAR</button>
+      <button class="stab" data-tab="desktop" data-flag="ui.desktop" role="tab">DESKTOP</button>
+      <button class="stab" data-tab="keys" data-flag="ui.keys" role="tab">KEYS &amp; SPEND</button>
+      <button class="stab" data-tab="about" data-flag="ui.about" role="tab">ABOUT</button>
     </nav>
 
     <div class="modal-body">
@@ -1027,6 +1025,27 @@ try {
         </p>
 
         <div class="dt-section">
+          <div class="dt-head"><h4>Chat storage</h4></div>
+          <p class="setup-hint">
+            NOVA is a voice assistant first, so a running conversation is treated as
+            scratch space by default. Neither switch touches what AURA has learned
+            about you — only where the raw transcript goes.
+          </p>
+          <label class="switch block">
+            <input type="checkbox" id="tg-temp-chat" checked><span></span>
+            <span class="sw-label">Temporary chats
+              <small>Keep this conversation in memory only — nothing is written to the database.</small>
+            </span>
+          </label>
+          <label class="switch block">
+            <input type="checkbox" id="tg-auto-capture" checked><span></span>
+            <span class="sw-label">Remember important things
+              <small>Even in a temporary chat, save durable facts you mention (names, preferences).</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="dt-section">
           <div class="dt-head"><h4>Memory</h4><span id="mem-stats" class="setup-badge"></span></div>
           <div class="mem-tabs">
             <button class="mem-tab on" data-memtab="conversation">CONVERSATION</button>
@@ -1121,8 +1140,10 @@ try {
       <div class="tabpane" data-tab="keys">
         <div id="keys-spend" class="keys-spend"></div>
       </div>
-    </div>
-  </div>
+    </div><!-- /.modal-body -->
+
+    </div><!-- /.settings-main -->
+  </div><!-- /.modal-box -->
 </div>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
