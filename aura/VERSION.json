@@ -13,6 +13,22 @@
    "changes": [
     {
      "kind": "feature",
+     "text": "**Scene kinds are real.** `kind` was normalised, stored, validated and then ignored by both renderers, so a *stat* slide, a *quote* slide and a plain *shot* came out identical. A statistic now puts its figure at the largest type on the card with a rule beneath it; a quote is italic, with an opening mark and an attribution; a title card is centred over a rule. The browser renderer and the SVG renderer implement the same four layouts, because the preview, the recorded frames and the exported still must show the same picture — and a test asserts they agree."
+    },
+    {
+     "kind": "fix",
+     "text": "**A typographic collision found by arithmetic, not by eye.** The first stat layout put its accent rule at `figure_baseline + 14px`; for a 367px figure that is inside the descenders of \"87%\". There is no font renderer in this environment, so the bug was caught by computing the ascent/descent box rather than by squinting at a PNG. The rule now sits at `baseline + 0.24*size + 10` and the label starts below it, pinned by assertions in both the Python and the canvas suites."
+    },
+    {
+     "kind": "fix",
+     "text": "**The voice console no longer listens to itself.** It drove its own `SpeechRecognition`, bypassing the half-duplex machinery in `js/voice/speech.js`, so it would transcribe NOVA's own confirmation prompts and parse them as commands — indistinguishable, to the user, from the assistant acting on its own. It now uses `SpeechInput`/`SpeechOutput`: the mic is muted *synchronously* before recognition is aborted (Chrome still fires buffered results after `stop()`), the 900ms acoustic tail is waited out, and suppressed utterances are logged rather than hidden so the guard is visible."
+    },
+    {
+     "kind": "feature",
+     "text": "**Voice replies are spoken, so the loop closes without the screen.** Every parse is read back through `SpeechOutput` — *\"Turning the lights off.\"* — and going through that path is exactly what arms the echo guard. Saying and hearing are the same change."
+    },
+    {
+     "kind": "feature",
      "text": "**Video Studio (`/studio`).** `server/video.py` keeps a real project library under `AURA_VIDEO_ROOT` (default `~/.aura/video`): five looks, five transitions, five aspect ratios, up to 60 shots and 900 seconds. `storyboard()` derives the start/end of every shot, the running time, the word count and the spoken length at 150 wpm, and reports `overruns` when the narration cannot fit the time allocated — plus a per-shot `overrun` flag, because \"four seconds too long\" is useless if you cannot see which shot to lengthen."
     },
     {
