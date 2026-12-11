@@ -11,6 +11,8 @@
  */
 
 import { dbFetch } from './core/db-token.js';
+import { SpeechInput, SpeechOutput } from './voice/speech.js';
+import { bus, EV } from './core/bus.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,99 +30,115 @@ const esc = (s) => String(s ?? '')
 const state = {
   pending: null,
   listening: false,
-  recognition: null,
   transcript: [],
   caps: null,
 };
 
-/* ══════════════ speech recognition ══════════════ */
-function speechSupport() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  return SR || null;
-}
+/* ══════════════ speech ══════════════ */
+
+/*
+ * The page uses the SAME SpeechInput/SpeechOutput as the main shell rather than
+ * its own SpeechRecognition object. That is not tidiness: speech.js implements
+ * half-duplex operation — it mutes the mic synchronously before aborting
+ * recognition (Chrome still fires buffered results after stop()), waits out a
+ * 900ms acoustic tail, and compares transcripts against what it last said.
+ *
+ * A private recogniser here had none of that, so the page would transcribe
+ * NOVA's own confirmation prompts and then try to parse them as commands. The
+ * bug would have looked like "the assistant occasionally does something on its
+ * own", which is the worst possible bug to debug from a screenshot.
+ */
+const mic = new SpeechInput();
+const speaker = new SpeechOutput();
+
+/** The voice this page is allowed to use, set by the user or by config. */
+let ttsWanted = true;
 
 function setSpeechNote() {
-  const SR = speechSupport();
-  $('speech-note').innerHTML = SR
-    ? '<div class="note">Listening uses the browser\'s speech recognition. '
-      + 'It may send audio to your browser vendor\'s servers — this page does '
-      + 'not.</div>'
-    : '<div class="note warn">This browser has no SpeechRecognition API, so the '
-      + 'mic button is unavailable. Typing still works, and the parser is the '
-      + 'same code path.</div>';
-  if (!SR) $('orb').style.opacity = '.45';
+  const bits = [];
+  if (!mic.supported) {
+    bits.push('<div class="note warn">This browser has no SpeechRecognition, so '
+      + 'the mic is unavailable. Typing still works, and it is the same parser.</div>');
+  } else {
+    bits.push('<div class="note">Listening uses the browser\'s speech recognition, '
+      + 'which may send audio to your browser vendor. This page does not.</div>');
+  }
+  if (!speaker.supported) {
+    bits.push('<div class="note warn">No speech synthesis here, so replies are '
+      + 'shown but not spoken.</div>');
+  }
+  $('speech-note').innerHTML = bits.join('');
+  if (!mic.supported) $('orb').style.opacity = '.45';
+}
+
+function setListeningUI(on) {
+  $('orb').classList.toggle('on', on);
+  $('btn-mic').classList.toggle('listening', on);
+  $('btn-mic').textContent = on ? 'STOP LISTENING' : 'START LISTENING';
+  if (on) $('heard').innerHTML = '<b>Listening…</b>';
 }
 
 function startListening() {
-  const SR = speechSupport();
-  if (!SR) {
+  if (!mic.supported) {
     $('speech-note').innerHTML =
       '<div class="note bad">No speech recognition in this browser. '
       + 'Type the phrase instead — the parser is identical.</div>';
     return;
   }
-  if (state.listening) return;
-
-  const rec = new SR();
-  rec.lang = navigator.language || 'en-GB';
-  rec.interimResults = true;
-  rec.continuous = false;
-  rec.maxAlternatives = 1;
-
-  rec.onstart = () => {
-    state.listening = true;
-    $('orb').classList.add('on');
-    $('btn-mic').classList.add('listening');
-    $('btn-mic').textContent = 'STOP LISTENING';
-    $('heard').innerHTML = '<b>Listening…</b>';
-  };
-  rec.onerror = (e) => {
-    const why = e.error === 'not-allowed'
-      ? 'Microphone permission was refused. Nothing was heard.'
-      : e.error === 'no-speech'
-        ? 'No speech was detected.'
-        : `Speech recognition failed: ${e.error}`;
-    $('heard').textContent = why;
-    state.listening = false;
-    $('orb').classList.remove('on');
-    $('btn-mic').classList.remove('listening');
-    $('btn-mic').textContent = 'START LISTENING';
-  };
-  rec.onresult = (ev) => {
-    let interim = '';
-    let finalText = '';
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
-      const t = ev.results[i][0].transcript;
-      if (ev.results[i].isFinal) finalText += t;
-      else interim += t;
-    }
-    if (interim) $('heard').innerHTML = `<b>${esc(interim)}</b>`;
-    if (finalText) {
-      $('heard').innerHTML = `<b>${esc(finalText.trim())}</b>`;
-      submit(finalText.trim());
-    }
-  };
-  rec.onend = () => {
-    state.listening = false;
-    $('orb').classList.remove('on');
-    $('btn-mic').classList.remove('listening');
-    $('btn-mic').textContent = 'START LISTENING';
-  };
-
-  state.recognition = rec;
+  if (mic.listening) return;
+  mic.mode = 'command';
+  mic.wantListening = true;
   try {
-    rec.start();
+    mic.start();
+    state.listening = true;
+    setListeningUI(true);
   } catch (e) {
     $('heard').textContent = `Could not start listening: ${e.message}`;
   }
 }
 
 function stopListening() {
-  try { state.recognition?.stop(); } catch { /* already stopped */ }
+  mic.wantListening = false;
+  try { mic.stop(); } catch { /* already stopped */ }
   state.listening = false;
-  $('orb').classList.remove('on');
-  $('btn-mic').classList.remove('listening');
-  $('btn-mic').textContent = 'START LISTENING';
+  setListeningUI(false);
+  $('heard').innerHTML = 'Stopped.';
+}
+
+/**
+ * Say something back. Going through SpeechOutput is what arms the half-duplex
+ * guard: TTS_START mutes the mic, so the next thing the page hears is the
+ * user, not itself.
+ */
+async function say(text) {
+  if (!text || !ttsWanted || !speaker.supported) return;
+  try { await speaker.speak(text, { interrupt: true }); } catch { /* non-fatal */ }
+}
+
+/* ── the shared speech system's own events ── */
+if (typeof bus?.on === 'function') {
+  bus.on(EV.STT_FINAL, ({ text }) => {
+    const t = String(text || '').trim();
+    if (!t) return;
+    $('heard').innerHTML = `<b>${esc(t)}</b>`;
+    submit(t);
+  });
+  bus.on(EV.STT_PARTIAL, ({ text }) => {
+    if (text) $('heard').innerHTML = `<b>${esc(text)}</b>`;
+  });
+  bus.on(EV.STT_START, () => { state.listening = true; setListeningUI(true); });
+  bus.on(EV.STT_END, () => { state.listening = false; setListeningUI(false); });
+  bus.on(EV.STT_ERROR, ({ message, error }) => {
+    state.listening = false;
+    setListeningUI(false);
+    if (message) $('heard').textContent = message;
+    else if (error) $('heard').textContent = `Speech recognition: ${error}`;
+  });
+  // Being told an utterance was suppressed is useful here, not noise: it is
+  // the page proving the half-duplex guard is working.
+  bus.on('voice:echo-suppressed', ({ text, reason }) => {
+    log('x', `ignored own voice (${reason}): ${text}`);
+  });
 }
 
 /* ══════════════ parse + render ══════════════ */
@@ -138,6 +156,9 @@ async function submit(text) {
   }
   renderParse(r);
   log('r', describe(r));
+  // Read the resolution back. This is what a voice interface is for: you say
+  // something, and you hear what was understood without looking at a screen.
+  await say(r.spoken || (r.followUp ? r.message : ''));
   if (r.needsConfirm) {
     state.pending = r.actions.find((a) => a.needsConfirm) || null;
     renderConfirm(state.pending, r.spoken);
