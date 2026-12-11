@@ -1,11 +1,11 @@
 {
-  "generated": "2026-12-11T20:20:10+00:00",
+  "generated": "2026-12-11T20:31:19+00:00",
   "verdict": "RED",
   "asserts": {
-    "pass": 4306,
-    "fail": 28
+    "pass": 4307,
+    "fail": 27
   },
-  "failed_suites": [    "test-overlay-vdesk(PASS 33  FAIL 1,rc=1)",
+  "failed_suites": [
     "test-ollama-live(NO RESULT,rc=1)",
     "test-integration(NO RESULT,rc=1)",
     "test-command-center(NO RESULT,rc=1)",
