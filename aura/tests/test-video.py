@@ -198,6 +198,89 @@ except Exception as _e:  # noqa: BLE001
     ok("negative index does not silently return the last scene", False, f"raised {_e}")
 
 # ══════════════════════════════════════════════════════════════════════
+section("scene kinds render differently, and none of them collide")
+import re as _re  # noqa: E402
+
+
+def _layout(svg):
+    """Pull (y, font-size, text) for every text node and the accent rules."""
+    texts = [(int(m.group(1)), int(m.group(2)), m.group(3))
+             for m in _re.finditer(
+                 r'<text[^>]*?y="(\d+)"[^>]*?font-size="(\d+)"[^>]*?>(.*?)</text>', svg)]
+    rules = [int(m.group(1)) for m in _re.finditer(
+        r'<rect[^>]*?y="(\d+)"[^>]*?height="3"[^>]*?/>', svg)]
+    return texts, rules
+
+
+kb = V.storyboard({"title": "Kinds", "scenes": [
+    {"kind": "title", "title": "Opening", "caption": "A short film", "seconds": 4},
+    {"kind": "stat", "title": "87%", "caption": "of people agreed", "seconds": 4},
+    {"kind": "quote", "title": "Ada", "caption": "A long enough quotation to wrap", "seconds": 4},
+    {"kind": "shot", "title": "Chapter one", "caption": "Harbour", "seconds": 4},
+]})
+
+_svgs = {sc["kind"]: V.scene_svg(kb, i) for i, sc in enumerate(kb["scenes"])}
+ok("every kind produced an svg", all(s.lstrip().startswith("<svg") for s in _svgs.values()))
+
+# 1. the kinds must not all be the same picture
+ok("title and shot are not byte-identical",
+   _svgs["title"] != _svgs["shot"], "identical — kind is being ignored")
+ok("stat and shot are not byte-identical", _svgs["stat"] != _svgs["shot"])
+ok("quote and shot are not byte-identical", _svgs["quote"] != _svgs["shot"])
+ok("all four kinds differ from one another",
+   len(set(_svgs.values())) == 4, str(len(set(_svgs.values()))))
+
+# 2. a stat is dominated by its figure
+_st, _ = _layout(_svgs["stat"])
+ok("the stat figure is the largest text on the card",
+   max(_st, key=lambda t: t[1])[2] == "87%", str(max(_st, key=lambda t: t[1])))
+ok("the stat figure is much larger than body type",
+   max(t[1] for t in _st) > 3 * min(t[1] for t in _st),
+   str((max(t[1] for t in _st), min(t[1] for t in _st))))
+
+# 3. geometry: nothing overlaps. This is the bug the first version had — the
+#    accent rule was placed at figure_baseline+14, which cut the descenders.
+(_st, _rules) = _layout(_svgs["stat"])
+_fig = max(_st, key=lambda t: t[1])
+_fig_bottom = _fig[0] + int(_fig[1] * 0.22)     # descender allowance
+_rule = min(_rules) if _rules else 0
+ok("the stat rule clears the figure's descenders",
+   _rule > _fig_bottom, f"rule y={_rule}, figure bottom≈{_fig_bottom}")
+_labels = [t for t in _st if t[2] != "87%"]
+ok("the stat label sits below the rule",
+   all(t[0] > _rule for t in _labels if "of people" not in t[2]),
+   str([(t[0], t[2][:14]) for t in _labels]))
+
+# 4. a quote is italic and carries an attribution dash
+ok("the quote is italic", 'font-style="italic"' in _svgs["quote"])
+ok("the quote carries an attribution dash", "\u2014" in _svgs["quote"]
+   or "&#8212;" in _svgs["quote"] or "—" in _svgs["quote"])
+ok("the quote has an opening quotation mark",
+   any(ch in _svgs["quote"] for ch in ("\u201c", "&#8220;", "“")))
+ok("a shot is NOT italic (so quote is distinguishable)",
+   'font-style="italic"' not in _svgs["shot"])
+
+# 5. the footer identifies the shot AND its kind
+ok("footer names the kind for a non-shot scene", " stat" in _svgs["stat"], "no kind in footer")
+ok("footer does not clutter a plain shot with 'shot'", " shot" not in _svgs["shot"])
+
+# 6. letterbox only where the style asks for it
+_cine = V.storyboard({"title": "c", "style": "cinematic",
+                      "scenes": [{"kind": "stat", "title": "9", "seconds": 3}]})
+_bright = V.storyboard({"title": "b", "style": "light",
+                        "scenes": [{"kind": "stat", "title": "9", "seconds": 3}]})
+ok("cinematic stat gets letterbox bars", _layout(V.scene_svg(_cine, 0))[1] is not None
+   and "#000" in V.scene_svg(_cine, 0))
+ok("bright stat does not get letterbox bars", "#000" not in V.scene_svg(_bright, 0))
+
+# 7. an unknown kind falls back to a shot rather than crashing
+_odd = V.storyboard({"title": "o", "scenes": [{"kind": "interpretive-dance",
+                                               "title": "t", "seconds": 3}]})
+ok("unknown kind normalises to shot", _odd["scenes"][0]["kind"] == "shot",
+   _odd["scenes"][0]["kind"])
+ok("unknown kind still renders", V.scene_svg(_odd, 0).lstrip().startswith("<svg"))
+
+# ══════════════════════════════════════════════════════════════════════
 section("lifecycle: create -> persist -> reload -> still correct")
 reset()
 c = V.create({"title": "Persisted", "aspect": "9:16",

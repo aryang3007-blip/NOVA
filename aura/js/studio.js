@@ -150,7 +150,117 @@ function drawScene(ctx, board, index, W, H, t = 0) {
   const smallPx = Math.max(11, Math.min(22, W * 0.014));
   const accent = sc.accent || st.accent;
 
+  // One footer for every kind — the branches above return early, so a copy
+  // per branch would drift the moment one of them changed.
+  const footer = () => {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = accent;
+    ctx.fillRect(pad, H - pad - 40, W * 0.12, 3);
+    ctx.fillStyle = st.muted;
+    ctx.font = `${smallPx}px monospace`;
+    const kindTag = kind !== 'shot' ? `   ${kind}` : '';
+    ctx.fillText(
+      `${String(index + 1).padStart(2, '0')} / ${String(board.scenes.length).padStart(2, '0')}   `
+      + `${sc.start.toFixed(1)}s-${sc.end.toFixed(1)}s   ${sc.transition}${kindTag}`,
+      pad, H - pad);
+    if (st.letterbox) {
+      const bar = H * 0.06;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, bar);
+      ctx.fillRect(0, H - bar, W, bar);
+    }
+  };
+
   let y = H * 0.36;
+
+  // ── kind-aware layouts ────────────────────────────────────────────────
+  // These mirror scene_svg() in server/video.py on purpose. The preview, the
+  // recorded frames and the exported still must show the same picture, or the
+  // storyboard is lying about what you are going to get.
+  const kind = sc.kind || 'shot';
+
+  if (kind === 'stat') {
+    const figure = String(sc.title || sc.caption || '').slice(0, 12);
+    const label = sc.title ? sc.caption : sc.speech;
+    const figPx = Math.max(64, Math.min(W * 0.26, H * 0.34));
+    const figBase = H * 0.5;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = accent;
+    ctx.font = `700 ${figPx}px ${st.font}`;
+    ctx.fillText(figure, W / 2, figBase);
+    // clear of the descenders: see the same calculation in video.py
+    const ruleY = figBase + figPx * 0.24 + 10;
+    ctx.fillRect(W / 2 - W * 0.05, ruleY, W * 0.10, 3);
+    if (label) {
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = st.muted;
+      ctx.font = `${bodyPx}px ${st.font}`;
+      let ly = ruleY + bodyPx * 2.0;
+      for (const line of wrapText(ctx, label, W - pad * 2).slice(0, 2)) {
+        ctx.fillText(line, W / 2, ly);
+        ly += bodyPx * 1.5;
+      }
+      ctx.globalAlpha = 1;
+    }
+    ctx.textAlign = 'left';
+    footer();
+    return;
+  }
+
+  if (kind === 'quote') {
+    const quotePx = Math.max(20, Math.min(52, W * 0.032));
+    const q = sc.caption || sc.title;
+    const attribution = sc.caption ? sc.title : sc.speech;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    let ly = H * 0.30;
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = accent;
+    ctx.font = `${quotePx * 2.4}px ${st.font}`;
+    ctx.fillText('\u201C', pad, ly - quotePx * 0.4);
+    ctx.globalAlpha = 1;
+    ly += quotePx * 0.6;
+    ctx.fillStyle = st.fg;
+    ctx.font = `italic ${quotePx}px ${st.font}`;
+    for (const line of wrapText(ctx, q, W - pad * 2).slice(0, 5)) {
+      ctx.fillText(line, pad, ly);
+      ly += quotePx * 1.4;
+    }
+    if (attribution) {
+      ctx.fillStyle = accent;
+      ctx.font = `${bodyPx}px ${st.font}`;
+      ctx.fillText(`\u2014 ${String(attribution).slice(0, 70)}`, pad, ly + quotePx * 0.5);
+    }
+    footer();
+    return;
+  }
+
+  if (kind === 'title') {
+    let ty = H * 0.46;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = st.fg;
+    ctx.font = `700 ${titlePx}px ${st.font}`;
+    for (const line of wrapText(ctx, sc.title || board.title, W - pad * 2).slice(0, 2)) {
+      ctx.fillText(line, W / 2, ty);
+      ty += titlePx * 1.2;
+    }
+    ctx.fillStyle = accent;
+    ctx.fillRect(W / 2 - W * 0.06, ty - titlePx * 0.4, W * 0.12, 4);
+    let cy = ty + bodyPx * 1.4;
+    if (sc.caption) {
+      ctx.fillStyle = st.muted;
+      ctx.font = `${bodyPx}px ${st.font}`;
+      for (const line of wrapText(ctx, sc.caption, W - pad * 2).slice(0, 2)) {
+        ctx.fillText(line, W / 2, cy);
+        cy += bodyPx * 1.5;
+      }
+    }
+    ctx.textAlign = 'left';
+    footer();
+    return;
+  }
 
   if (sc.image) {
     const bh = H * 0.34;
@@ -202,21 +312,6 @@ function drawScene(ctx, board, index, W, H, t = 0) {
     }
   }
 
-  ctx.fillStyle = accent;
-  ctx.fillRect(pad, H - pad - 40, W * 0.12, 3);
-  ctx.fillStyle = st.muted;
-  ctx.font = `${smallPx}px monospace`;
-  ctx.fillText(
-    `${String(index + 1).padStart(2, '0')} / ${String(board.scenes.length).padStart(2, '0')}   ` +
-    `${sc.start.toFixed(1)}s-${sc.end.toFixed(1)}s   ${sc.transition}`,
-    pad, H - pad);
-
-  if (st.letterbox) {
-    const bar = H * 0.06;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, W, bar);
-    ctx.fillRect(0, H - bar, W, bar);
-  }
   ctx.restore();
 }
 

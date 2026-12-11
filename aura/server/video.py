@@ -378,6 +378,26 @@ def _wrap(text: str, per_line: int) -> list:
     return lines
 
 
+def _footer(board, sc, index, W, H, pad, small_px, st, accent) -> str:
+    """Rule + timecode, so a still is identifiable on its own."""
+    return (
+        f'<rect x="{pad}" y="{H - pad - 40}" width="{int(W * 0.12)}" '
+        f'height="3" fill="{accent}"/>'
+        f'<text x="{pad}" y="{H - pad}" fill="{_esc(st["muted"])}" '
+        f'font-family="monospace" font-size="{small_px}">'
+        f'{index + 1:02d} / {len(board["scenes"]):02d}   '
+        f'{sc["start"]:.1f}s-{sc["end"]:.1f}s   {sc["transition"]}'
+        f'{(chr(32) + sc["kind"]) if sc.get("kind") not in (None, "shot") else ""}</text>')
+
+
+def _letterbox(W, H, st) -> list:
+    if not st.get("letterbox"):
+        return []
+    bar = int(H * 0.06)
+    return [f'<rect width="{W}" height="{bar}" fill="#000"/>',
+            f'<rect y="{H - bar}" width="{W}" height="{bar}" fill="#000"/>']
+
+
 def scene_svg(board: dict, index: int) -> str:
     """One shot as a standalone SVG at the board's real pixel size.
 
@@ -429,6 +449,98 @@ def scene_svg(board: dict, index: int) -> str:
     else:
         top = int(H * 0.36)
 
+    # ── kind-aware layout ────────────────────────────────────────────────
+    # `kind` was normalised and stored and then ignored, so a "stat" slide and
+    # a "quote" slide rendered identically to a plain shot. A statistic needs
+    # to be huge and alone; a quote needs quotation marks and an attribution
+    # line; a title card needs a rule under the title. These are cheap to draw
+    # and they are the difference between a storyboard and a list of headings.
+    kind = sc.get("kind") or "shot"
+
+    if kind == "stat":
+        # The biggest thing on screen is the number. Title is treated as the
+        # figure when no caption says otherwise, because that is how people
+        # write it: {"kind":"stat","title":"87%"}.
+        figure = (sc["title"] or sc["caption"] or "")[:12]
+        label = sc["caption"] if sc["title"] else sc["speech"]
+        fig_px = max(64, min(int(W * 0.26), int(H * 0.34)))
+        # Geometry, not eyeballing: a 367px figure at baseline b occupies
+        # roughly b-0.72*fig .. b+0.20*fig. The first version put the accent
+        # rule at b+14, which cut straight through the descenders of "87%".
+        # The rule now sits clear of them and the label starts below the rule.
+        fig_base = int(H * 0.50)
+        rule_y = fig_base + int(fig_px * 0.24) + 10
+        parts.append(
+            f'<text x="{W // 2}" y="{fig_base}" fill="{accent}" '
+            f'font-family="{_esc(st["font"])}" font-size="{fig_px}" '
+            f'font-weight="700" text-anchor="middle">{_esc(figure)}</text>')
+        parts.append(f'<rect x="{W // 2 - int(W * 0.05)}" y="{rule_y}" '
+                     f'width="{int(W * 0.10)}" height="3" fill="{accent}" opacity="0.7"/>')
+        if label:
+            ly = rule_y + int(body_px * 2.0)
+            for line in _wrap(label, 40)[:2]:
+                parts.append(
+                    f'<text x="{W // 2}" y="{ly}" fill="{_esc(st["muted"])}" '
+                    f'font-family="{_esc(st["font"])}" font-size="{body_px}" '
+                    f'text-anchor="middle">{_esc(line)}</text>')
+                ly += int(body_px * 1.5)
+        parts.append(_footer(board, sc, index, W, H, pad, small_px, st, accent))
+        parts.extend(_letterbox(W, H, st))
+        parts.append("</svg>")
+        return "".join(parts)
+
+    if kind == "quote":
+        quote_px = max(20, min(52, int(W * 0.032)))
+        q = sc["caption"] or sc["title"]
+        attribution = sc["title"] if sc["caption"] else sc["speech"]
+        ly = int(H * 0.30)
+        mark = int(quote_px * 2.4)
+        parts.append(
+            f'<text x="{pad}" y="{ly - int(quote_px * 0.4)}" fill="{accent}" '
+            f'font-family="{_esc(st["font"])}" font-size="{mark}" '
+            f'opacity="0.45">\u201c</text>')
+        ly += int(quote_px * 0.6)
+        for line in _wrap(q, 34)[:5]:
+            parts.append(
+                f'<text x="{pad}" y="{ly}" fill="{_esc(st["fg"])}" '
+                f'font-family="{_esc(st["font"])}" font-size="{quote_px}" '
+                f'font-style="italic">{_esc(line)}</text>')
+            ly += int(quote_px * 1.4)
+        if attribution:
+            parts.append(
+                f'<text x="{pad}" y="{ly + int(quote_px * 0.5)}" fill="{accent}" '
+                f'font-family="{_esc(st["font"])}" font-size="{body_px}">'
+                f'\u2014 {_esc(attribution[:70])}</text>')
+        parts.append(_footer(board, sc, index, W, H, pad, small_px, st, accent))
+        parts.extend(_letterbox(W, H, st))
+        parts.append("</svg>")
+        return "".join(parts)
+
+    if kind == "title":
+        # A title card is centred, with a rule beneath it -- distinct from a
+        # shot, which is left-aligned body copy.
+        ty = int(H * 0.46)
+        for line in _wrap(sc["title"] or board["title"], 24)[:2]:
+            parts.append(
+                f'<text x="{W // 2}" y="{ty}" fill="{_esc(st["fg"])}" '
+                f'font-family="{_esc(st["font"])}" font-size="{title_px}" '
+                f'font-weight="700" text-anchor="middle">{_esc(line)}</text>')
+            ty += int(title_px * 1.2)
+        parts.append(f'<rect x="{W // 2 - int(W * 0.06)}" y="{ty - int(title_px * 0.4)}" '
+                     f'width="{int(W * 0.12)}" height="4" fill="{accent}"/>')
+        cy = ty + int(body_px * 1.4)
+        if sc["caption"]:
+            for line in _wrap(sc["caption"], 44)[:2]:
+                parts.append(
+                    f'<text x="{W // 2}" y="{cy}" fill="{_esc(st["muted"])}" '
+                    f'font-family="{_esc(st["font"])}" font-size="{body_px}" '
+                    f'text-anchor="middle">{_esc(line)}</text>')
+                cy += int(body_px * 1.5)
+        parts.append(_footer(board, sc, index, W, H, pad, small_px, st, accent))
+        parts.extend(_letterbox(W, H, st))
+        parts.append("</svg>")
+        return "".join(parts)
+
     y = top
     if sc["title"]:
         for line in _wrap(sc["title"], 28)[:3]:
@@ -456,20 +568,8 @@ def scene_svg(board: dict, index: int) -> str:
                 f'{_esc(line)}</text>')
             y += int(small_px * 1.6)
 
-    # Rule + timecode, so a still is identifiable on its own.
-    parts.append(f'<rect x="{pad}" y="{H - pad - 40}" width="{int(W * 0.12)}" '
-                 f'height="3" fill="{accent}"/>')
-    parts.append(
-        f'<text x="{pad}" y="{H - pad}" fill="{_esc(st["muted"])}" '
-        f'font-family="monospace" font-size="{small_px}">'
-        f'{index + 1:02d} / {len(board["scenes"]):02d}   '
-        f'{sc["start"]:.1f}s-{sc["end"]:.1f}s   {sc["transition"]}</text>')
-
-    if st.get("letterbox"):
-        bar = int(H * 0.06)
-        parts.append(f'<rect width="{W}" height="{bar}" fill="#000"/>')
-        parts.append(f'<rect y="{H - bar}" width="{W}" height="{bar}" fill="#000"/>')
-
+    parts.append(_footer(board, sc, index, W, H, pad, small_px, st, accent))
+    parts.extend(_letterbox(W, H, st))
     parts.append("</svg>")
     return "".join(parts)
 
