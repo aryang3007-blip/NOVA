@@ -263,6 +263,42 @@ ok("empty steps refused", V.define("x", "x", "")["ok"] is False)
 ok("a refused routine is not registered", len(V.list_routines()) == 1,
    str([r["name"] for r in V.list_routines()]))
 
+# A PARTIALLY-understood routine must be refused too. parse() reports
+# understood:True when it read at least one clause and silently drops the rest,
+# so "turn on the lights and flurble the wumpus" was accepted, kept the lights,
+# discarded the nonsense, and failed at 7am when half the routine did nothing.
+part = V.define("partial", "partial", "turn on the lights and flurble the wumpus")
+ok("a PARTIALLY understood routine is refused", part["ok"] is False, str(part.get("message")))
+ok("the partial refusal names the bad clause",
+   "flurble" in (part.get("message") or ""), part.get("message"))
+ok("the partially-understood routine is not registered",
+   not any(r["name"] == "partial" for r in V.list_routines()))
+
+mid = V.define("mid", "mid", "turn on the lights and the tv and flurble the wumpus")
+ok("a bad step in the middle is also refused", mid["ok"] is False, str(mid.get("message")))
+
+# ...but a verbless CONTINUATION of a real command is still folded, not refused
+con = V.define("cont", "cont", "turn on the lights and the tv")
+ok("a verbless continuation is still folded into the previous step", con["ok"] is True,
+   str(con.get("message")))
+ok("the folded routine keeps one step, not two", len(con["routine"]["actions"]) == 1,
+   str(len(con["routine"]["actions"])))
+for _n in ("cont",):
+    V.forget(_n)
+
+# and the splitter itself: nonsense stands alone, continuations do not
+ok("split keeps a nonsense clause separate",
+   V.split_clauses("turn on the lights and flurble the wumpus")
+   == ["turn on the lights", "flurble the wumpus"],
+   str(V.split_clauses("turn on the lights and flurble the wumpus")))
+ok("split folds a noun-phrase continuation",
+   V.split_clauses("turn off the lights and the tv") == ["turn off the lights and the tv"],
+   str(V.split_clauses("turn off the lights and the tv")))
+ok("split folds a room continuation",
+   V.split_clauses("turn on the lights and the fan in the kitchen")
+   == ["turn on the lights and the fan in the kitchen"],
+   str(V.split_clauses("turn on the lights and the fan in the kitchen")))
+
 ok("forget works", V.forget("good morning")["ok"] is True)
 ok("forget removed it", len(V.list_routines()) == 0)
 ok("forget on a missing routine is refused, not silently ok",

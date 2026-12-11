@@ -347,17 +347,68 @@ _SPLIT = re.compile(
 )
 
 
+# Words that may start a continuation of the previous command. Deliberately a
+# small closed list: this decides whether an unrecognised fragment is treated as
+# part of a command or as a step that failed, and guessing generously here is
+# what let "flurble the wumpus" through.
+_CONTINUATION_HEADS = {
+    "the", "a", "an", "my", "our", "all", "both", "and", "then", "also",
+    "light", "lights", "lamp", "lamps", "fan", "fans", "tv", "television",
+    "radio", "speaker", "speakers", "music", "volume", "heat", "heating",
+    "ac", "air", "thermostat", "door", "doors", "window", "blinds", "curtains",
+    "garage", "gate", "sprinkler", "sprinklers", "coffee", "kettle", "screen",
+    "display", "everything", "it", "them", "that", "this",
+}
+
+
+def _looks_like_noun_phrase(fragment: str) -> bool:
+    """Is this fragment plausibly the object of the previous command?
+
+    True for "the tv", "the fan in the kitchen", "all of them". False for
+    "flurble the wumpus" and anything else starting with an unknown word, which
+    is the whole point: an unrecognised step must be refusable by name.
+    """
+    words = [w for w in re.split(r"\s+", fragment.strip().lower()) if w]
+    if not words:
+        return False
+    if len(words) > 12:
+        return False
+    if words[0] not in _CONTINUATION_HEADS:
+        return False
+    # A fragment that contains an unknown-looking verb-ish word is not a
+    # continuation either: "the wumpus flurbles" should not be folded.
+    known = _CONTINUATION_HEADS | set(_ROOMS) | {"in", "on", "at", "to", "of",
+                                                 "up", "down", "off", "over"}
+    unknown = [w for w in words if w not in known and not w.isdigit()]
+    # Two or more consecutive unknown words means a different sentence.
+    run = 0
+    for w in words:
+        run = run + 1 if w not in known else 0
+        if run >= 2:
+            return False
+    return True
+
+
 def split_clauses(text: str) -> list:
     t = normalise(text)
     if not t:
         return []
     parts = [p.strip() for p in _SPLIT.split(t) if p and p.strip()]
-    # A split that produces a fragment with no verb is not a clause; fold it
-    # back into its neighbour so "turn off the lights and the tv" stays one
+
+    # A split that produces a verbless fragment is usually not a clause; fold it
+    # back into its neighbour so "turn off the lights and the tv" stays ONE
     # request rather than becoming a verbless orphan.
+    #
+    # But folding unconditionally was a bug with teeth: "turn on the lights and
+    # flurble the wumpus" folded the nonsense into the lights clause, which then
+    # parsed successfully — so define() accepted a routine containing a step
+    # nobody understands, and the failure surfaced months later at 7am. A
+    # fragment is only a continuation if it looks like a noun phrase; anything
+    # else is left standing so the caller can refuse it by name.
     merged: list = []
     for p in parts:
-        if merged and not any(e["verb"].search(p) for e in _INTENT_RX):
+        has_verb = any(e["verb"].search(p) for e in _INTENT_RX)
+        if merged and not has_verb and _looks_like_noun_phrase(p):
             merged[-1] = merged[-1] + " and " + p
         else:
             merged.append(p)
@@ -502,17 +553,24 @@ def define(name: str, phrase: str, text: str) -> dict:
     if not re.fullmatch(r"[a-z0-9 '\-]{1,40}", key):
         return {"ok": False, "message": "Routine names may use letters, digits, spaces, - and '."}
     cue = _clean_phrase(phrase) or key
+    # Refuse if ANY clause failed to parse -- not merely if NONE did.
+    #
+    # This distinction was the bug: parse() reports understood:True when it read
+    # at least one clause, and silently drops the rest. So "turn on the lights
+    # and flurble the wumpus" was accepted as a routine, kept the lights step,
+    # threw the nonsense away, and the user found out at 7am when half their
+    # morning routine did nothing. A routine is a promise; a step that cannot
+    # be understood means it should not be made.
+    failed = [c for c in split_clauses(normalise(text)) if _match(c) is None]
+    if failed:
+        return {"ok": False,
+                "message": "Could not understand " +
+                           ", ".join(repr(c) for c in failed[:3]) +
+                           ("" if len(failed) <= 3 else f" and {len(failed) - 3} more") +
+                           ". Try one of the known phrasings."}
+
     parsed = parse(text, session=False)
     if not parsed.get("understood"):
-        # Name the clause that failed. "Could not understand the steps" forces
-        # the user to guess which of five steps was wrong.
-        failed = [c for c in split_clauses(normalise(text)) if _match(c) is None]
-        if failed:
-            return {"ok": False,
-                    "message": "Could not understand " +
-                               ", ".join(repr(c) for c in failed[:3]) +
-                               ("" if len(failed) <= 3 else f" and {len(failed) - 3} more") +
-                               ". Try one of the known phrasings."}
         return {"ok": False,
                 "message": f"Could not understand the steps: {parsed.get('message', 'no match')}"}
     with _lock:
