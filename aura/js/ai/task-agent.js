@@ -177,8 +177,14 @@ export class TaskAgent {
           continue;
         }
 
-        // Check if approval is required (trusted autonomous mode bypasses redundant UI popups)
-        const isAutonomous = config.get('trustedAutonomous') ?? true;
+        // Check if approval is required.
+        //
+        // `trustedAutonomous` was READ here but never DEFINED in config, so
+        // `?? true` won every time: the confirmation callback below has never
+        // once run. The key now exists (default true, so behaviour is
+        // unchanged) and is surfaced in Settings → AI Core. Turning it off
+        // restores per-step confirmation.
+        const isAutonomous = config.get('trustedAutonomous') !== false;
         if (!isAutonomous && confirm) {
           const approved = await confirm(act, decision.narration);
           if (!approved) return this._end(false, 'You cancelled the plan.');
@@ -405,7 +411,10 @@ export class TaskAgent {
         }
       } catch {}
     }
-    return { verified: true };
+    // Fail closed. This used to `return { verified: true }` for everything it
+    // did not check, which stamped [VERIFIED] on any action whose effect was
+    // never actually confirmed. Only a positive check may claim verification.
+    return { verified: false, reason: 'No independent confirmation for this action' };
   }
 
   /** Perform one action for real. */

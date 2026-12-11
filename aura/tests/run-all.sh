@@ -22,7 +22,27 @@ run() {
   printf "  %-22s " "$name"
   local out rc line p f
   out="$("$@" 2>&1)"; rc=$?
+  # Two summary dialects exist in this repo:
+  #   "PASS 12  FAIL 0"          (the house format)
+  #   "test-x: 12 passed, 0 failed"  (the older node suites)
+  # Both are counted; a suite with neither is still NO RESULT, because silence
+  # must never look like a pass.
   line="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -oE 'PASS [0-9]+( +FAIL [0-9]+)?' | tail -1)"
+  if [ -z "$line" ]; then
+    local alt
+    alt="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -oE '[0-9]+ passed, [0-9]+ failed' | tail -1)"
+    if [ -n "$alt" ]; then
+      p="$(printf '%s' "$alt" | grep -oE '^[0-9]+')"
+      f="$(printf '%s' "$alt" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+')"
+      echo "PASS $p FAIL $f"
+      PASS_TOTAL=$((PASS_TOTAL + p))
+      FAIL_TOTAL=$((FAIL_TOTAL + f))
+      if [ "$rc" -ne 0 ] || [ "$f" -ne 0 ]; then
+        FAILED_SUITES+=("$name(PASS $p FAIL $f,rc=$rc)")
+      fi
+      return
+    fi
+  fi
   if [ -z "$line" ]; then
     echo "NO RESULT (rc=$rc) -- output tail:"
     printf '%s\n' "$out" | tail -3 | sed 's/^/      /'
@@ -85,6 +105,7 @@ run test-temporary-chat node tests/test-temporary-chat.mjs
 run test-temp-chat-ui node tests/test-temp-chat-ui.mjs
 run test-avatar-styles node tests/test-avatar-styles.mjs
 run test-import-integrity node tests/test-import-integrity.mjs
+run test-chat-page node tests/test-chat-page.mjs
 
 PORT=8000
 if ! curl -s -o /dev/null --max-time 2 "http://localhost:$PORT/"; then
@@ -111,6 +132,10 @@ run test-terminal-cli python3 tests/test-terminal-cli.py
 run test-controls python3 tests/test-controls.py
 run test-screen-browser python3 tests/test-screen-browser.py
 run test-memory-sessions python3 tests/test-memory-sessions.py
+run test-workspace python3 tests/test-workspace.py
+run test-browser-confined python3 tests/test-browser-confined.py
+run test-ecosystem python3 tests/test-ecosystem.py
+run test-device-kinds python3 tests/test-device-kinds.py
 run test-osint-scope python3 tests/test-osint-scope.py
 run test-osint-confidence python3 tests/test-osint-confidence.py
 run test-osint-fetch python3 tests/test-osint-fetch.py

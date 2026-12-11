@@ -37,18 +37,27 @@ const dock = /<nav class="dock"[\s\S]*?<\/nav>/.exec(html);
 ok('dock nav exists', !!dock);
 const dockHtml = dock ? dock[0] : '';
 const labels = [...dockHtml.matchAll(/dock-lbl">([A-Z]+)</g)].map(m => m[1]);
-const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE', 'DEV'];
+// CHAT and ECO appear twice on purpose: once as the side panel, once as a
+// full page. The page entries are appended after the panels.
+const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE', 'CHAT', 'ECO', 'DEV'];
 ok(`dock is exactly ${WANT.join(', ')}`,
   JSON.stringify(labels) === JSON.stringify(WANT), `got ${JSON.stringify(labels)}`);
-// DEV is the single sanctioned exception: it is a real page, added on request,
-// and it must be the ONLY link in the dock. Anything else creeping in as <a>
-// means the dock is drifting back into a page launcher.
+// Three pages are sanctioned exceptions, each added on request and each with a
+// reason to be a page rather than a panel:
+//   · DEV  -- releases and diagnostics, never a panel
+//   · CHAT -- a full-window conversation surface, deliberately NOT the side
+//             panel, which lives inside the avatar shell
+//   · ECO  -- devices + workspace + confined browser: the edges AURA may touch
+// Pinned as a list so a fourth cannot creep in unnoticed.
+const WANT_PAGES = ['dock-chat', 'dock-eco', 'dock-dev'];
 const links = [...dockHtml.matchAll(/<a\s[^>]*id="([^"]+)"/g)].map(m => m[1]);
-ok('the dock has exactly one page link, and it is DEV',
-  links.length === 1 && links[0] === 'dock-dev', links.join(', ') || 'none');
+ok('the dock holds exactly the sanctioned pages',
+  JSON.stringify(links) === JSON.stringify(WANT_PAGES), links.join(', ') || 'none');
 ok('the DEV link points at /dev', /id="dock-dev"[^>]*href="\/dev"/.test(dockHtml));
-ok('every non-DEV dock entry is a panel button',
-  [...dockHtml.matchAll(/<button[^>]*>/g)].length === WANT.length - 1,
+ok('the CHAT link points at /chat', /id="dock-chat"[^>]*href="\/chat"/.test(dockHtml));
+ok('the ECO link points at /ecosystem', /id="dock-eco"[^>]*href="\/ecosystem"/.test(dockHtml));
+ok('every non-page dock entry is a panel button',
+  [...dockHtml.matchAll(/<button[^>]*>/g)].length === WANT.length - WANT_PAGES.length,
   `${[...dockHtml.matchAll(/<button[^>]*>/g)].length} buttons`);
 
 /* ── 2. the pages themselves still exist ──────────────────────────────── */

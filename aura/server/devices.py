@@ -62,6 +62,18 @@ KNOWN_CAPABILITIES = {
 _PHONE_CAPS = {"open_url", "show_notification", "vibrate",
                "request_camera", "request_microphone", "device_status"}
 _DESK_CAPS = _PHONE_CAPS - {"vibrate"}          # no vibration motor on a desktop
+# Beyond phones and desktops. These platforms pair the same way (a companion
+# page, a token, an action queue) but expose fewer actions, because a TV has no
+# camera and a speaker has no screen to notify on. Declaring the ceiling here
+# keeps `pair()` authoritative: a speaker that asks for "open_url" is trimmed
+# rather than trusted.
+_TV_CAPS = {"device_status", "show_notification", "open_url"}
+_SPEAKER_CAPS = {"device_status"}
+_CAR_CAPS = {"device_status", "show_notification"}
+_WATCH_CAPS = {"device_status", "show_notification", "vibrate"}
+_SENSOR_CAPS = {"device_status"}
+_HUB_CAPS = {"device_status", "show_notification", "open_url"}
+
 KNOWN_PLATFORMS = {
     "android": {"label": "Android", "kind": "phone",   "caps": _PHONE_CAPS},
     # iOS Safari implements no Vibration API.
@@ -69,6 +81,20 @@ KNOWN_PLATFORMS = {
     "windows": {"label": "Windows", "kind": "desktop", "caps": _DESK_CAPS},
     "macos":   {"label": "macOS",   "kind": "desktop", "caps": _DESK_CAPS},
     "linux":   {"label": "Linux",   "kind": "desktop", "caps": _DESK_CAPS},
+    # Non-screen devices, so /device stops being phone-only.
+    "androidtv": {"label": "Android TV", "kind": "tv",      "caps": _TV_CAPS},
+    "tvos":      {"label": "Apple TV",   "kind": "tv",      "caps": _TV_CAPS},
+    "tizen":     {"label": "Samsung TV", "kind": "tv",      "caps": _TV_CAPS},
+    "sonos":     {"label": "Sonos",      "kind": "speaker", "caps": _SPEAKER_CAPS},
+    "alexa":     {"label": "Alexa",      "kind": "speaker", "caps": _SPEAKER_CAPS},
+    "cast":      {"label": "Chromecast", "kind": "speaker", "caps": _SPEAKER_CAPS},
+    "androidauto": {"label": "Android Auto", "kind": "car",  "caps": _CAR_CAPS},
+    "carplay":     {"label": "CarPlay",      "kind": "car",  "caps": _CAR_CAPS},
+    "wearos":      {"label": "Wear OS",      "kind": "watch", "caps": _WATCH_CAPS},
+    "watchos":     {"label": "watchOS",      "kind": "watch", "caps": _WATCH_CAPS},
+    "mqtt":        {"label": "MQTT sensor",  "kind": "sensor", "caps": _SENSOR_CAPS},
+    "zigbee":      {"label": "Zigbee",       "kind": "sensor", "caps": _SENSOR_CAPS},
+    "homeassistant": {"label": "Home Assistant", "kind": "hub", "caps": _HUB_CAPS},
 }
 
 _lock = threading.RLock()
@@ -318,7 +344,8 @@ def pair(code, name, platform="android", capabilities=None, kind=None):
 
     `platform` is one of KNOWN_PLATFORMS. It is validated rather than trusted,
     because it becomes part of the device id and is shown in the UI. `kind`
-    ("phone" / "desktop") is derived from the platform, never taken on faith.
+    (phone / desktop / tv / speaker / car / watch / sensor / hub) is derived
+    from the platform, never taken on faith.
     """
     with _lock:
         if not _pairing["code"] or _now() > _pairing["expires"]:
@@ -329,8 +356,17 @@ def pair(code, name, platform="android", capabilities=None, kind=None):
             return {"ok": False, "message": "Wrong code."}
 
         plat = str(platform or "").lower().strip()
+        # "phone" is the historical name for the generic Android companion.
+        if plat == "phone":
+            plat = "android"
+        # Anything else unrecognised is refused rather than quietly paired as a
+        # desktop: a silent fallback produces a device the user did not ask for
+        # and cannot explain.
         if plat not in KNOWN_PLATFORMS:
-            plat = "android" if plat == "phone" else "windows"
+            _log("pair_rejected", reason=f"unknown platform {plat!r}")
+            return {"ok": False,
+                    "message": f"Unknown device type {plat!r}. Supported: "
+                               + ", ".join(sorted(KNOWN_PLATFORMS)) + "."}
         caps = [c for c in (capabilities or []) if c in KNOWN_CAPABILITIES]
         # A device cannot claim a capability its platform does not have, even
         # if it asks for one — the allowlist is intersected twice.

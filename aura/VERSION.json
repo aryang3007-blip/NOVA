@@ -1,10 +1,86 @@
 {
- "version": "1.19.3",
- "codename": "Dock Discipline",
+ "version": "1.19.4",
+ "codename": "Ecosystem",
  "date": "2026-12-03",
- "assertions": 4656,
+ "assertions": 4907,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.19.4",
+   "codename": "Phase 1 — Ecosystem",
+   "date": "2026-12-03",
+   "headline": "AURA gains edges it can actually touch: a confined workspace it may read and write, a confined browser, and a device ecosystem that runs to speakers, TVs, cars and sensors. The chat page is a whole window. Every one of those edges reports what it really did — nothing here claims a success it did not observe.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**A workspace AURA is allowed to act inside.** `server/workspace.py` gives one directory per workspace, and every path a caller supplies is resolved *first* (`..`, symlinks, Windows separators, NUL bytes) and then compared with `os.path.commonpath` against the root — never `startswith`, because `/w-evil` starts with `/w`. Nine escape vectors and a symlink pointing outside are refused."
+    },
+    {
+     "kind": "feature",
+     "text": "**VM workspaces are a slot, not a promise.** `providers()` probes VirtualBox, VMware, Hyper-V, QEMU and libvirt and reports each with an honest `available` flag. Where none exists, creating a VM workspace answers \"no hypervisor found — use the sandbox\" and leaves no directory behind. **This sandbox has none of them, so the VM path is unexercised here** — stated rather than glossed."
+    },
+    {
+     "kind": "feature",
+     "text": "**A confined browser with two modes, because they fail differently.** *Render* frames the page with `sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\"` — `allow-same-origin` is stripped even when a caller passes it in, so the frame is opaque and cannot reach this page. *Text* reads server-side for sites that send `X-Frame-Options`. The allowlist starts empty and denies everything; redirects are re-checked at every hop; loopback, RFC1918 and `169.254.169.254` are refused unless private access is deliberately switched on."
+    },
+    {
+     "kind": "feature",
+     "text": "**`/device` grew into an ecosystem.** `server/ecosystem.py` knows ten kinds — phone, desktop, tablet, speaker, car, tv, watch, sensor, hub, other — each with its own capability ceiling and glyph. Members register with a driver: `http` really POSTs `{command, params, from, at}` to the device, `companion` delegates to the existing device queue, and `manual` is honest that nothing will be sent. Verified against a live socket: the device received the command and its reply came back."
+    },
+    {
+     "kind": "feature",
+     "text": "**Group dispatch counts what happened.** Sending to \"all speakers\" reports `sent` and `failed` separately with a per-member result list, so two working speakers and one unplugged one reads as 2/1 rather than a green tick."
+    },
+    {
+     "kind": "feature",
+     "text": "**A chat page of its own** (`/chat`) — full window, no avatar, no side panel, its own styles, model picker and four suggestion cards. Deliberately does not import `main.js`, so it cannot inherit the shell's state. Markdown is escaped *before* formatting and then tag-allowlisted: `<script>`, `<img onerror>`, `<svg onload>`, `<iframe>` and `javascript:` links never survive, including inside bold, code, fences, tables and blockquotes."
+    },
+    {
+     "kind": "fix",
+     "text": "**The safety toggle was dead, and had been all along.** `trustedAutonomous` was read by `task-agent.js` but never defined in `config.js`, so `?? true` always won and per-step confirmation never ran once. It is now a real, defined setting — default still `true`, so behaviour is unchanged, but it can finally be turned off. `_verifyAction` also stopped stamping `[VERIFIED]` on actions it had not checked."
+    },
+    {
+     "kind": "fix",
+     "text": "**Two API-blocking bugs found by actually calling the routes.** The new endpoints were first placed in `do_GET` while the whole UI talks to them with a POSTing `dbFetch`, so every route 404'd while the pages themselves loaded perfectly — the kind of failure a screenshot cannot show. They were then briefly placed after an unconditional `return`. Both fixed: all three now answer 401 without a token and 200 with one."
+    },
+    {
+     "kind": "fix",
+     "text": "**`register()` accepted a kind it did not have.** An unknown kind was silently downgraded to `other`, so a typo produced a member that looked fine and behaved as nothing; it is now refused with the list of known kinds. A duplicate id likewise used to silently overwrite the existing device and is now refused unless `update:true` is passed. Overlong names are refused rather than truncated."
+    },
+    {
+     "kind": "fix",
+     "text": "**A hand-edited or older member record could take the whole page down.** `list_members()`, `broadcasts()` and `dispatch()` indexed `kind`/`driver` directly, so one record missing a field raised `KeyError` out of the request handler. Every lookup is now `.get()` with an honest fallback label."
+    },
+    {
+     "kind": "fix",
+     "text": "**A device that answers an error now gets to explain itself.** A failing HTTP member used to report only `Device replied 500.`; the body is read and shown, because \"device busy\" is the useful half of that message."
+    },
+    {
+     "kind": "fix",
+     "text": "**`/phone` is no longer phone-only.** The platform table ran android/ios/windows/macos/linux; it now covers TVs, speakers, cars, watches, sensors and hubs, and the server ceiling is enforced: a Sonos asked for `open_url` comes back with `device_status` only. An unknown platform is now *refused* instead of quietly pairing as a Windows desktop."
+    },
+    {
+     "kind": "fix",
+     "text": "**Groq's whole model catalogue had been retired.** Every ID the provider shipped was shut down (llama-4-scout on 2026-07-17, llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-08-16), so every request 404'd and the failover simply walked past it. The catalogue is now GPT-OSS 120B / 20B plus Qwen 3.8 27B, and the vision default is one of those rather than a text-only model that would silently break screenshot reading."
+    },
+    {
+     "kind": "fix",
+     "text": "**A failover regression that made the patient retry unreachable.** The same-key sibling expansion inserted models *before* the \"nothing left to try, so wait once on quota\" check ran, which made that branch dead code. The check now runs first and asks the right question: are there any usable tiers after this one."
+    },
+    {
+     "kind": "test",
+     "text": "**251 new assertions across five suites, all in the battery:** `test-workspace.py` (86), `test-browser-confined.py` (48), `test-ecosystem.py` (86), `test-device-kinds.py` (31 — pins the served platform table against the client one so they cannot drift), and `test-chat-page.mjs` (55). Each was mutation-tested: removing the sandbox suffix gate, the `allow-same-origin` strip, the capability trim, the manual-driver refusal or the kind check each makes its suite fail."
+    },
+    {
+     "kind": "note",
+     "text": "**Battery: 4306 PASS / 28 fail, and every one of the 28 needs Playwright or `tkinter`** — neither is installed in this sandbox (`playwright install` cannot fetch a browser here, and there is no `DISPLAY`). No non-environmental failures remain. Two of the fixes above were found *by* that run: the failover retry regression and the retired Groq catalogue."
+    },
+    {
+     "kind": "note",
+     "text": "**Not verified here, stated plainly:** a real browser (no pixels were checked — the chat page is proven by 55 assertions on its renderer, not by looking at it), VM workspaces (no hypervisor exists), a real device on a real network (the HTTP driver was proven against a local socket), and Windows behaviour."
+    }
+   ]
+  },
   {
    "version": "1.19.3",
    "codename": "Phase 1 — The Avatar That Never Drew",

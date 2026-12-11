@@ -73,6 +73,16 @@ const first = (cands, bench) => rankVisionCandidates(cands, bench)[0];
 {
   ok(!/llama-3\.3-70b/i.test(VISION_DEFAULTS.groq), 'groq default is not the text-only llama');
   ok(!/llama-3\.3-70b/i.test(VISION_DEFAULTS.openrouter), 'openrouter default is not the text-only llama');
+
+  // Groq's Llama/Mixtral/Gemma generation is a trap: those IDs were every one
+  // of them retired by 2026-08-16, so a catalogue that still names them sends
+  // every request to a 404 that the failover has to walk past.
+  const RETIRED_GROQ = /llama-3\.3-70b-versatile|llama-3\.1-8b-instant|mixtral-8x7b|gemma2-9b-it|llama-4-scout/;
+  ok(!PROVIDERS.groq.models.some((m) => RETIRED_GROQ.test(m)),
+    `no retired IDs in the groq catalogue: ${PROVIDERS.groq.models.join(',')}`);
+  // And the vision default must actually be one of the models we advertise.
+  ok(PROVIDERS.groq.models.includes(VISION_DEFAULTS.groq),
+    `groq vision default is in its catalogue: ${VISION_DEFAULTS.groq}`);
 }
 
 // pickVisionBackend with a fake config (agent needs no screen for picking)

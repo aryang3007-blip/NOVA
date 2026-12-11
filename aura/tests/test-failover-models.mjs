@@ -212,8 +212,15 @@ console.log('\n\x1b[36m▸ shipped model catalogues are not stale\x1b[0m');
   }
   ok('OpenRouter vision default is a current model',
      /openrouter:\s*'anthropic\/claude-sonnet-4'/.test(providersSrc));
-  ok('Groq vision default is the stable 3.3 model',
-     /groq:\s*'meta-llama\/llama-3\.3-70b-versatile'/.test(providersSrc));
+  // Groq retired every Llama/Mixtral/Gemma ID it used to serve, including the
+  // 3.3-70b this assertion originally named. The requirement is not "the 3.3
+  // model" but "a model Groq still serves AND that can take an image".
+  const groqVision = /groq:\s*'([^']+)'/.exec(providersSrc);
+  ok('Groq vision default names a model Groq still serves',
+     !!groqVision && !/llama-3\.3|llama-3\.1|mixtral|gemma2|llama-4-scout/.test(groqVision[1]),
+     groqVision ? groqVision[1] : 'not found');
+  ok('Groq vision default is in the advertised catalogue',
+     !!groqVision && new RegExp(`'${groqVision[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'`).test(providersSrc));
 }
 
 /* ── 7. the misleading message is gone ───────────────────────────────── */

@@ -55,8 +55,13 @@ if caps["available"]:
     overlay.stop()
 else:
     ok("show() REFUSES with no display", not r["ok"], str(r.get("message"))[:70])
+    # The cause is whichever is missing on this host: no DISPLAY (headless X)
+    # or no tkinter (distro python without Tk bundled). Both are legitimate,
+    # and the message must name the one that actually happened rather than a
+    # generic "failed".
+    _why = str(r.get("message", "")).lower()
     ok("the refusal names the cause",
-       "display" in str(r.get("message", "")).lower(), str(r.get("message"))[:70])
+       "display" in _why or "tkinter" in _why, str(r.get("message"))[:70])
     ok("status reports not-visible", overlay.status()["visible"] is False)
     ok("hide() is safe when never shown", overlay.hide()["ok"])
 

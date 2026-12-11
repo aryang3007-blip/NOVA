@@ -517,6 +517,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(body)
             return
 
+        # ── /ecosystem — devices beyond the phone (AURA subsystem)
+        # /devices is kept as an alias: the sidebar entry is "ECOSYSTEM" but
+        # the community already links /devices, and a dead link to a page that
+        # exists is the sort of thing that reads as "it is broken".
+        if path in ("/ecosystem", "/ecosystem/", "/devices", "/devices/"):
+            try:
+                with open(os.path.join(ROOT, "ecosystem.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"ecosystem page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # ── /chat — the clean, dedicated chat surface
+        if path in ("/chat", "/chat/"):
+            try:
+                with open(os.path.join(ROOT, "chat.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"chat page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if path in ("/games", "/games/"):
             if not _feature_on("page.games"):
                 return self._json({"ok": False, "message": "Game Studio is turned off in Master Controls.", "code": "feature_off"}, 404)
@@ -1205,6 +1238,105 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 _p = {}
             _data = _devtools.write_file(_p.get("path"), _p.get("text"))
             return self._json(_data, 200 if _data.get("ok") else 400)
+
+        # ══════════════════════════════════════════════════════════════
+        #  SUBSYSTEM AURA — workspace, browser, ecosystem  (POST only)
+        #  These live in do_POST, not do_GET: the whole UI talks to them with
+        #  dbFetch(), which is a POST. Putting them in do_GET made every route
+        #  404 while the page itself loaded fine — the worst kind of bug to
+        #  read from a screenshot.
+        # ══════════════════════════════════════════════════════════════
+        if path.startswith("/api/workspace") or path.startswith("/api/browser") \
+                or path.startswith("/api/ecosystem"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            body = self._read_body()
+            if body is None:
+                return self._json({"ok": False, "message": "Payload too large"}, 413)
+            try:
+                p = json.loads(body or b"{}")
+            except Exception:
+                return self._json({"ok": False, "message": "Bad JSON"}, 400)
+
+            # ── workspace (confined environment) ──────────────────────
+            if path.startswith("/api/workspace"):
+                try:
+                    from server import workspace as _wsmod
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"workspace unavailable: {e}"}, 500)
+                sub = path[len("/api/workspace"):].strip("/")
+                if sub in ("", "summary"):
+                    return self._json(_wsmod.summary())
+                if sub == "create":
+                    return self._json(_wsmod.create(p.get("name"), p.get("provider", "sandbox"),
+                                                    p.get("description", "")))
+                if sub == "destroy":
+                    return self._json(_wsmod.destroy(p.get("id")))
+                if sub == "assign":
+                    return self._json(_wsmod.assign(p.get("subsystem", "aura"), p.get("id")))
+                if sub == "ls":
+                    return self._json(_wsmod.ls(p.get("id"), p.get("path", "")))
+                if sub == "read":
+                    return self._json(_wsmod.read(p.get("id"), p.get("path", "")))
+                if sub == "write":
+                    return self._json(_wsmod.write(p.get("id"), p.get("path", ""),
+                                                   p.get("content", "")))
+                if sub == "mkdir":
+                    return self._json(_wsmod.mkdir(p.get("id"), p.get("path", "")))
+                if sub == "rm":
+                    return self._json(_wsmod.remove(p.get("id"), p.get("path", "")))
+                if sub == "vm":
+                    return self._json(_wsmod.vm_action(p.get("id"), p.get("action", "start")))
+                return self._json({"ok": False, "message": f"Unknown workspace route '{sub}'"}, 404)
+
+            # ── confined browser ──────────────────────────────────────
+            if path.startswith("/api/browser"):
+                try:
+                    from server import browser_confined as _br
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"browser unavailable: {e}"}, 500)
+                sub = path[len("/api/browser"):].strip("/")
+                if sub in ("", "summary"):
+                    return self._json(_br.summary())
+                if sub == "allow":
+                    return self._json(_br.allow(p.get("host")))
+                if sub == "disallow":
+                    return self._json(_br.disallow(p.get("host")))
+                if sub == "private":
+                    return self._json(_br.set_allow_private(p.get("on", False)))
+                if sub == "render":
+                    return self._json(_br.render_plan(p.get("url")))
+                if sub == "text":
+                    # The only route here that touches the network. It is
+                    # still gated by the allowlist INSIDE the module, so an
+                    # allowlist bug is not silently bypassed by the route.
+                    return self._json(_br.fetch_text(p.get("url")))
+                if sub == "history":
+                    return self._json({"ok": True, "history": _br.history()})
+                if sub == "clear":
+                    return self._json(_br.clear_history())
+                return self._json({"ok": False, "message": f"Unknown browser route '{sub}'"}, 404)
+
+            # ── ecosystem (devices) ───────────────────────────────────
+            try:
+                from server import ecosystem as _eco
+            except Exception as e:
+                return self._json({"ok": False, "message": f"ecosystem unavailable: {e}"}, 500)
+            sub = path[len("/api/ecosystem"):].strip("/")
+            if sub in ("", "summary", "list"):
+                return self._json(_eco.summary())
+            if sub == "register":
+                return self._json(_eco.register(p))
+            if sub == "unregister":
+                return self._json(_eco.unregister(p.get("id")))
+            if sub == "heartbeat":
+                return self._json(_eco.heartbeat(p.get("id"), p.get("info")))
+            if sub == "send":
+                return self._json(_eco.dispatch(p.get("id"), p.get("command"), p.get("params")))
+            if sub == "send-group":
+                return self._json(_eco.dispatch_group(p.get("kind"), p.get("command"),
+                                                      p.get("params")))
+            return self._json({"ok": False, "message": f"Unknown ecosystem route '{sub}'"}, 404)
 
         if path != "/api/action":
             return self._json({"ok": False, "message": "Not found"}, 404)

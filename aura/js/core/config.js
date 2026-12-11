@@ -70,6 +70,13 @@ const DEFAULTS = {
   temporaryChat: true,
   memoryAutoCapture: true,     // let AURA save durable facts it hears in chat
 
+  // ── Agent autonomy ────────────────────────────────────────────────────
+  // When true, /do runs steps without asking each time. When false, the
+  // agent calls its `confirm` callback before every action. This key was
+  // read by task-agent.js for a long time but never defined here, so the
+  // `?? true` guard made autonomous mode unconditional and unchangeable.
+  trustedAutonomous: true,
+
   // ── Voice ─────────────────────────────────────────────────────────────
   ttsEnabled: true,
   ttsVoice: '',

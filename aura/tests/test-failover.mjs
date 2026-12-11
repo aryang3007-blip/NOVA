@@ -78,8 +78,11 @@ sec('CHAIN: tier 1 is the selection, tier 2 the smart chain, tier 3 home again')
      JSON.stringify(c[0]));
   const t2 = c.filter((t) => t.tier === 2);
   ok('tier 2 excludes the original provider', t2.every((t) => t.provider !== 'gemini'));
+  // The exact ID moves as providers retire models (3.5-sonnet was delisted,
+  // claude-sonnet-4 replaced it). Assert the INTENT -- tier 2 leads with an
+  // OpenRouter Claude model -- not a string that will rot.
   ok('tier 2 leads with OpenRouter Claude (user pick)',
-     t2[0].provider === 'openrouter' && t2[0].model === 'anthropic/claude-3.5-sonnet',
+     t2[0].provider === 'openrouter' && /^anthropic\/claude/.test(t2[0].model),
      JSON.stringify(t2[0]));
   ok('no text-only Llama when screenshots ride along',
      !c.some((t) => /llama/i.test(t.model)), JSON.stringify(c.map((t) => t.model)));
@@ -196,9 +199,16 @@ sec('RUN: 404 advances, 401 skips its whole provider, all-fail is honest');
     { provider: 'gemini', model: 'gemini-3.8-flash', tier: 1 },
     { provider: 'openrouter', model: 'anthropic/claude-3.5-sonnet', tier: 2 },
   ], { call: () => genFail(E503()), onPenalty: () => {} });
-  ok('all-fail is honest', !r3.ok && /All 2 backend/.test(r3.message)
+  // The COUNT is not asserted: when everything is overloaded the chain now
+  // expands into same-provider sibling models, so 2 configured tiers can
+  // legitimately become 7 attempts. What must hold is that the message is
+  // honest about total failure and names every provider it actually tried.
+  ok('all-fail is honest', !r3.ok && /All \d+ backend/.test(r3.message)
      && /gemini/.test(r3.message) && /openrouter/.test(r3.message)
      && /overloaded/.test(r3.message), r3.message);
+  ok('the failure count matches the attempts, not the configuration',
+     /All (\d+) backend/.exec(r3.message)[1] === String(r3.tried.length),
+     `${r3.tried.length} tried`);
 }
 
 sec('RUN: lone tier + quota keeps one patient retry (nowhere else to go)');

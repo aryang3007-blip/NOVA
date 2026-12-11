@@ -339,6 +339,25 @@ export async function runChain(chain, { call, validate = null, timeoutMs = TIER_
       }
       if (kind === 'overload') penalise(t);
 
+      // Lone tier + quota: nowhere left to go, so ONE patient wait+retry.
+      // This MUST be tested before the sibling expansion below: that expansion
+      // inserts models on the same key, which made the old
+      // `tiers.filter(...).length <= 1` guard permanently false and turned
+      // this branch into unreachable code. "Alone" means no usable tier
+      // remains after this one -- not that the chain was short at the start.
+      const alone = i >= tiers.length - 1
+        || tiers.slice(i + 1).every((u) => u.skip);
+      if (kind === 'quota' && alone && !quotaWaited) {
+        quotaWaited = true;
+        const m = /retry in ([\d.]+)\s*s/i.exec(String(err?.message || ''));
+        const wait = m ? Math.min(Math.ceil(parseFloat(m[1]) * 1000), 60000) : 15000;
+        trace?.info?.(`Tier ${t.tier} (${t.provider})`,
+          `quota hit, no fallback configured — retrying once in ${Math.round(wait / 1000)}s…`);
+        tiers.splice(i + 1, 0, { ...t });
+        await sleepFn(wait);
+        continue;
+      }
+
       // ── SAME PROVIDER, DIFFERENT MODEL ──────────────────────────────────
       // This is the fix for free-tier keys. A 429 on `gemini-3.8-flash`
       // says nothing about `gemini-2.5-flash-lite` — they have separate
@@ -369,19 +388,6 @@ export async function runChain(chain, { call, validate = null, timeoutMs = TIER_
       // round trip on it. (Previously this wrote an OVERLOAD penalty, which
       // is why a 404 later surfaced as "quota hit".)
       if (kind === 'gone') recordDead(t, cfg);
-      // Lone tier + quota: nowhere to go, so ONE patient wait+retry (the old
-      // behaviour, preserved for the only case where waiting can help).
-      const alone = tiers.filter((u) => !u.skip).length <= 1;
-      if (kind === 'quota' && alone && !quotaWaited) {
-        quotaWaited = true;
-        const m = /retry in ([\d.]+)\s*s/i.exec(String(err?.message || ''));
-        const wait = m ? Math.min(Math.ceil(parseFloat(m[1]) * 1000), 60000) : 15000;
-        trace?.info?.(`Tier ${t.tier} (${t.provider})`,
-          `quota hit, no fallback configured — retrying once in ${Math.round(wait / 1000)}s…`);
-        tiers.splice(i + 1, 0, { ...t });
-        await sleepFn(wait);
-        continue;
-      }
       trace?.info?.(`Tier ${t.tier} (${t.provider})`,
         `${SHORT_WHY[kind] || 'failed'} — next backend…`);
     }

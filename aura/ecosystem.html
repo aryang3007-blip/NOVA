@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05060a">
+<title>NOVA · Ecosystem</title>
+<!--
+  ECOSYSTEM — what /phone/device grew up into.
+
+  The old page could pair a phone. This one treats the phone as ONE KIND of
+  member among speakers, cars, TVs, watches, sensors and computers, all
+  addressable by AURA through a common contract: a capability list, an
+  address, and an honest health state.
+
+  The honesty is the design. A member with no driver says so; a member that
+  cannot be reached says so; a command that was not delivered is never drawn
+  as a success. See server/ecosystem.py for why.
+-->
+<style>
+  :root{
+    --bg:#05060a; --panel:#0d0f16; --ink:#e9edf5; --dim:rgba(233,237,245,.6);
+    --faint:rgba(233,237,245,.34); --edge:rgba(255,255,255,.1);
+    --cy:#4fd6ff; --pu:#a98bff; --gr:#4ef2a7; --am:#ffc46b; --rd:#ff6b81;
+    --mono:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;
+    --font:-apple-system,'Segoe UI',Roboto,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100dvh;background:var(--bg);color:var(--ink);
+       font-family:var(--font);line-height:1.55;
+       background-image:radial-gradient(760px 420px at 18% -6%,rgba(79,214,255,.1),transparent 60%),
+                        radial-gradient(680px 380px at 88% 8%,rgba(169,139,255,.1),transparent 60%);}
+  .wrap{max-width:1120px;margin:0 auto;padding:22px 18px 60px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+  h1{margin:0;font-size:19px;letter-spacing:.22em;font-weight:640}
+  h1 span{background:linear-gradient(96deg,var(--cy),var(--pu));
+          -webkit-background-clip:text;background-clip:text;color:transparent}
+  .back{font-family:var(--mono);font-size:11px;color:var(--dim);text-decoration:none;
+        border:1px solid var(--edge);padding:7px 11px;border-radius:9px}
+  .back:hover{color:var(--ink);border-color:rgba(255,255,255,.24)}
+  .spacer{flex:1}
+  .card{background:rgba(255,255,255,.045);border:1px solid var(--edge);
+        border-radius:18px;padding:18px 19px;margin-bottom:14px;
+        backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+  .card h2{margin:0 0 3px;font-size:13px;letter-spacing:.05em}
+  .card h2 .n{font-family:var(--mono);color:var(--faint);font-size:11px;margin-left:7px}
+  .card p{margin:0 0 13px;font-size:12.5px;color:var(--dim)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:13px}
+  label.f{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--dim);
+          letter-spacing:.05em;margin-bottom:10px}
+  input,select,textarea{width:100%;padding:11px 12px;border-radius:11px;
+       background:rgba(0,0,0,.34);border:1px solid var(--edge);color:var(--ink);
+       font-family:var(--font);font-size:14px;outline:0}
+  input:focus,select:focus,textarea:focus{border-color:rgba(79,214,255,.5)}
+  textarea{resize:vertical;min-height:62px;font-family:var(--mono);font-size:12.5px}
+  button{padding:11px 15px;border-radius:11px;border:1px solid var(--edge);
+         background:rgba(255,255,255,.06);color:var(--ink);font-family:var(--mono);
+         font-size:11px;letter-spacing:.09em;cursor:pointer;transition:background .16s,border-color .16s}
+  button:hover:not(:disabled){background:rgba(255,255,255,.11);border-color:rgba(255,255,255,.24)}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:linear-gradient(96deg,rgba(79,214,255,.26),rgba(169,139,255,.26));
+         border-color:rgba(79,214,255,.4);color:#fff}
+  button.danger{border-color:rgba(255,107,129,.4);color:#ffb3c0;
+         background:rgba(255,107,129,.1)}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .kindgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:7px;margin-bottom:12px}
+  .kind{padding:10px 6px;border-radius:11px;border:1px solid var(--edge);
+        background:rgba(255,255,255,.03);text-align:center;cursor:pointer;
+        font-size:10.5px;color:var(--dim);transition:all .16s}
+  .kind i{display:block;font-size:19px;margin-bottom:3px;font-style:normal}
+  .kind.on{border-color:rgba(79,214,255,.5);background:rgba(79,214,255,.1);color:var(--ink)}
+  .members{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:11px}
+  .mem{border:1px solid var(--edge);border-radius:14px;padding:13px 14px;
+       background:rgba(255,255,255,.03)}
+  .mem-h{display:flex;align-items:center;gap:9px;margin-bottom:7px}
+  .mem-i{font-size:19px}
+  .mem-n{font-size:13.5px;font-weight:600}
+  .mem-k{font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--faint);
+         text-transform:uppercase}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);margin-left:auto;flex:none}
+  .dot.online{background:var(--gr);box-shadow:0 0 9px var(--gr)}
+  .dot.offline{background:var(--rd)}
+  .dot.unknown{background:var(--am)}
+  .caps{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0}
+  .cap{font-family:var(--mono);font-size:9px;letter-spacing:.06em;padding:4px 7px;
+       border-radius:999px;background:rgba(255,255,255,.055);border:1px solid var(--edge);
+       color:var(--dim)}
+  .cap.sel{color:var(--cy);border-color:rgba(79,214,255,.4);background:rgba(79,214,255,.1)}
+  .kv{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;
+      padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05);color:var(--dim)}
+  .kv:last-child{border:0} .kv b{font-family:var(--mono);font-size:11px;color:var(--ink);font-weight:500}
+  .note{font-size:11.5px;padding:10px 13px;border-radius:10px;line-height:1.55;
+        border-left:2px solid var(--cy);background:rgba(79,214,255,.07);color:var(--dim)}
+  .note.warn{border-color:var(--am);background:rgba(255,196,107,.08);color:#ffe0ad}
+  .note.bad{border-color:var(--rd);background:rgba(255,107,129,.09);color:#ffc2cb}
+  .note.good{border-color:var(--gr);background:rgba(78,242,167,.08);color:#b6f5d6}
+  .log{font-family:var(--mono);font-size:10.5px;max-height:190px;overflow:auto;
+       line-height:1.7;color:var(--dim)}
+  .log div{border-bottom:1px solid rgba(255,255,255,.04);padding:2px 0}
+  .log .t{color:var(--cy);opacity:.65;margin-right:6px}
+  .hide{display:none !important}
+  .empty{text-align:center;padding:26px 10px;color:var(--faint);font-size:12.5px}
+  code{font-family:var(--mono);font-size:.92em;background:rgba(255,255,255,.07);
+       padding:1px 5px;border-radius:4px}
+  @media(max-width:600px){.wrap{padding:16px 12px 40px}h1{font-size:16px;letter-spacing:.16em}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="back" href="/">← NOVA</a>
+    <h1>ECO<span>SYSTEM</span></h1>
+    <div class="spacer"></div>
+    <span id="count" class="mem-k"></span>
+    <button id="btn-refresh">REFRESH</button>
+  </header>
+
+  <div id="notice"></div>
+
+  <!-- ADD A MEMBER -->
+  <section class="card">
+    <h2>Add a member<span class="n" id="kind-count"></span></h2>
+    <p>Anything that speaks HTTP can join. A member declares what it can do;
+       AURA only ever sends capabilities the member itself claims.</p>
+
+    <div class="kindgrid" id="kinds" role="radiogroup" aria-label="Device kind"></div>
+
+    <div class="grid">
+      <div>
+        <label class="f">NAME
+          <input id="f-name" placeholder="Living Room Speaker" autocomplete="off">
+        </label>
+        <label class="f">DRIVER
+          <select id="f-driver">
+            <option value="http">HTTP webhook — POSTs commands to an address</option>
+            <option value="companion">Paired companion — a phone/computer from Devices</option>
+            <option value="manual">Manual — listed only, cannot receive commands</option>
+          </select>
+        </label>
+      </div>
+      <div>
+        <label class="f" id="addr-wrap">ADDRESS
+          <input id="f-addr" placeholder="http://192.168.1.42:8080/aura" autocomplete="off">
+        </label>
+        <label class="f">ROOM / LOCATION (optional)
+          <input id="f-room" placeholder="Living room" autocomplete="off">
+        </label>
+      </div>
+    </div>
+    <div id="cap-pick" class="row" style="margin-bottom:12px"></div>
+    <button class="primary" id="btn-add">ADD TO ECOSYSTEM</button>
+  </section>
+
+  <!-- WORKSPACE — where AURA is allowed to act -->
+  <section class="card">
+    <h2>Workspace<span class="n" id="ws-count"></span></h2>
+    <p>A confined place AURA may read and write. Everything outside it is
+       refused by the server, not by a promise. Paths are resolved before they
+       are checked, so <code>..</code> and symlinks do not get out.</p>
+
+    <div id="ws-assign"></div>
+    <div id="ws-list"></div>
+
+    <div class="grid" style="margin-top:12px">
+      <label class="f">NEW WORKSPACE NAME
+        <input id="ws-name" placeholder="build-lab" autocomplete="off">
+      </label>
+      <label class="f">PROVIDER
+        <select id="ws-provider"></select>
+      </label>
+    </div>
+    <div class="row">
+      <button class="primary" id="ws-add">CREATE WORKSPACE</button>
+    </div>
+    <div id="ws-provider-note" style="margin-top:10px"></div>
+
+    <div id="ws-browser" style="margin-top:14px">
+      <h2 style="margin-top:16px">Confined browser</h2>
+      <p>Two modes, because they fail differently: <b>render</b> shows the page
+         in a locked-down frame (some sites refuse), <b>text</b> reads it
+         server-side with no framing limits. Nothing is reachable until you
+         allow its host.</p>
+      <div class="row" style="margin-bottom:10px">
+        <input id="br-host" placeholder="example.com" style="flex:1;min-width:150px">
+        <button id="br-allow">ALLOW</button>
+      </div>
+      <div class="row" id="br-hosts" style="margin-bottom:10px"></div>
+      <div class="row">
+        <input id="br-url" placeholder="https://example.com" style="flex:1;min-width:150px">
+        <button id="br-render">RENDER</button>
+        <button id="br-text">READ TEXT</button>
+      </div>
+      <div id="br-out" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <!-- MEMBERS -->
+  <section class="card">
+    <h2>Members<span class="n" id="mem-count"></span></h2>
+    <p>Every state here is observed, not assumed. A grey dot means AURA has
+       never heard from it.</p>
+    <div class="members" id="members"></div>
+    <div class="empty" id="mem-empty">No members yet. Add one above.</div>
+  </section>
+
+  <!-- GROUPS -->
+  <section class="card hide" id="groups-card">
+    <h2>Address a group</h2>
+    <p>Send one command to every member of a kind — all speakers, all cars.</p>
+    <div class="row" id="groups"></div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section class="card">
+    <h2>Activity</h2>
+    <div class="log" id="log"><div>Waiting for events…</div></div>
+  </section>
+</div>
+
+<script type="module" src="./js/ecosystem.js"></script>
+</body>
+</html>

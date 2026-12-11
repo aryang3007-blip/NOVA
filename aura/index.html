@@ -137,9 +137,28 @@ try {
       <span class="dock-ico">🔊</span><span class="dock-lbl">VOICE</span>
     </button>
     <div class="dock-sep"></div>
-    <!-- The one PAGE in the dock, on request. It is an <a> because it navigates
+    <!-- Pages live in the dock on request. They are <a> because they navigate
          rather than switching a panel; the dock's other entries set
          data-panel. Distinguished visually by .dock-page. -->
+
+    <!-- Chat page: a plain, distraction-free conversation surface. Separate
+         from the side panel on purpose — that one lives inside the avatar
+         shell, this one is the whole window. -->
+    <a id="dock-chat" class="dock-btn dock-page" href="/chat"
+       title="Chat page — a clean, full-window conversation (no avatar)"
+       aria-label="Open the full-window chat page">
+      <span class="dock-ico">✦</span><span class="dock-lbl">CHAT</span>
+    </a>
+
+    <!-- Ecosystem: every device AURA can see and act through, plus the
+         confined workspace and browser. One page because they are one idea:
+         the edges AURA is allowed to touch. -->
+    <a id="dock-eco" class="dock-btn dock-page" href="/ecosystem"
+       title="Ecosystem — devices, workspace, confined browser"
+       aria-label="Open the ecosystem page">
+      <span class="dock-ico">◈</span><span class="dock-lbl">ECO</span>
+    </a>
+
     <a id="dock-dev" class="dock-btn dock-page" href="/dev" title="Developer console — releases, diagnostics, audit"
        aria-label="Open the developer console">
       <span class="dock-ico">⌘</span><span class="dock-lbl">DEV</span>
