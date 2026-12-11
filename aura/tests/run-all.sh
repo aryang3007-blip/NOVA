@@ -91,7 +91,7 @@ for t in test-architecture test-core test-providers test-actions \
          test-commander test-memory-recall test-avatar-import test-verify-loop \
          test-feature-registry test-feature-apps test-controls test-multi-wake \
          test-command-interpreter test-chats test-ask-act test-vision-pick test-device-voice test-resizers \
-         test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap test-intent-doc test-failover test-boot-flag; do
+         test-proactive test-wake-engine test-intent-3d test-intent-play test-intent-cap test-intent-doc test-intent-video test-voice-video test-failover test-boot-flag; do
   run "$t" node "tests/$t.mjs"
 done
 
@@ -135,6 +135,8 @@ run test-memory-sessions python3 tests/test-memory-sessions.py
 run test-workspace python3 tests/test-workspace.py
 run test-browser-confined python3 tests/test-browser-confined.py
 run test-ecosystem python3 tests/test-ecosystem.py
+run test-video python3 tests/test-video.py
+run test-voice-routines python3 tests/test-voice-routines.py
 run test-device-kinds python3 tests/test-device-kinds.py
 run test-osint-scope python3 tests/test-osint-scope.py
 run test-osint-confidence python3 tests/test-osint-confidence.py

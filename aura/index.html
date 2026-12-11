@@ -159,6 +159,23 @@ try {
       <span class="dock-ico">◈</span><span class="dock-lbl">ECO</span>
     </a>
 
+    <!-- Video Studio: boarding, preview and recording. The recording happens
+         in the browser (canvas + MediaRecorder), so this page is the only
+         place a real video file can be produced on a machine without ffmpeg. -->
+    <a id="dock-studio" class="dock-btn dock-page" href="/studio"
+       title="Video Studio — storyboard, preview and record a video"
+       aria-label="Open the video studio">
+      <span class="dock-ico">▶</span><span class="dock-lbl">STUDIO</span>
+    </a>
+
+    <!-- Voice console: what AURA heard, what it parsed, and the routines it
+         can run. This is where a spoken command is inspectable. -->
+    <a id="dock-voice" class="dock-btn dock-page" href="/voice"
+       title="Voice console — live parse, routines, confirmation"
+       aria-label="Open the voice console">
+      <span class="dock-ico">🎙</span><span class="dock-lbl">VOICE</span>
+    </a>
+
     <a id="dock-dev" class="dock-btn dock-page" href="/dev" title="Developer console — releases, diagnostics, audit"
        aria-label="Open the developer console">
       <span class="dock-ico">⌘</span><span class="dock-lbl">DEV</span>

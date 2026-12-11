@@ -521,6 +521,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # /devices is kept as an alias: the sidebar entry is "ECOSYSTEM" but
         # the community already links /devices, and a dead link to a page that
         # exists is the sort of thing that reads as "it is broken".
+        # ── /studio — video production (storyboard + render)
+        if path in ("/studio", "/studio/", "/video", "/video/"):
+            if not _feature_on("page.studio"):
+                return self._json({"ok": False, "message": "Video Studio is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "studio.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"studio page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # ── /voice — the voice console (routines, live parse, confirmation)
+        if path in ("/voice", "/voice/", "/routines", "/routines/"):
+            if not _feature_on("page.voice"):
+                return self._json({"ok": False, "message": "The Voice console is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "voice.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"voice page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if path in ("/ecosystem", "/ecosystem/", "/devices", "/devices/"):
             try:
                 with open(os.path.join(ROOT, "ecosystem.html"), "rb") as f:
@@ -1247,7 +1281,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         #  read from a screenshot.
         # ══════════════════════════════════════════════════════════════
         if path.startswith("/api/workspace") or path.startswith("/api/browser") \
-                or path.startswith("/api/ecosystem"):
+                or path.startswith("/api/ecosystem") \
+                or path.startswith("/api/video") or path.startswith("/api/vcmd"):
             if not self._authed():
                 return self._json({"ok": False, "message": "Bad token."}, 401)
             body = self._read_body()
@@ -1318,25 +1353,111 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "message": f"Unknown browser route '{sub}'"}, 404)
 
             # ── ecosystem (devices) ───────────────────────────────────
+            #    The guard is load-bearing, not decoration. The sibling blocks
+            #    above all return, so reaching here means the path did not match
+            #    workspace or browser — but it reached here for /api/video and
+            #    /api/vcmd too, and without this test every one of those routes
+            #    came back as "Unknown ecosystem route '<nonsense>'", because
+            #    path[14:] of /api/video/summary is "mary".
+            if path.startswith("/api/ecosystem"):
+                try:
+                    from server import ecosystem as _eco
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"ecosystem unavailable: {e}"}, 500)
+                sub = path[len("/api/ecosystem"):].strip("/")
+                if sub in ("", "summary", "list"):
+                    return self._json(_eco.summary())
+                if sub == "register":
+                    return self._json(_eco.register(p))
+                if sub == "unregister":
+                    return self._json(_eco.unregister(p.get("id")))
+                if sub == "heartbeat":
+                    return self._json(_eco.heartbeat(p.get("id"), p.get("info")))
+                if sub == "send":
+                    return self._json(_eco.dispatch(p.get("id"), p.get("command"), p.get("params")))
+                if sub == "send-group":
+                    return self._json(_eco.dispatch_group(p.get("kind"), p.get("command"),
+                                                          p.get("params")))
+                return self._json({"ok": False, "message": f"Unknown ecosystem route '{sub}'"}, 404)
+
+        # ── video production ──────────────────────────────────────
+        if path.startswith("/api/video"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            # NOTE: `p` is already parsed by the group guard above. Do not
+            # read the body again here — rfile is a socket, and a second
+            # read() on an already-drained keep-alive connection BLOCKS until
+            # the client's timeout. That turned every /api/video and /api/vcmd
+            # call into a 20-second hang with an empty reply.
             try:
-                from server import ecosystem as _eco
+                from server import video as _vid
             except Exception as e:
-                return self._json({"ok": False, "message": f"ecosystem unavailable: {e}"}, 500)
-            sub = path[len("/api/ecosystem"):].strip("/")
+                return self._json({"ok": False, "message": f"video unavailable: {e}"}, 500)
+            sub = path[len("/api/video"):].strip("/")
             if sub in ("", "summary", "list"):
-                return self._json(_eco.summary())
-            if sub == "register":
-                return self._json(_eco.register(p))
-            if sub == "unregister":
-                return self._json(_eco.unregister(p.get("id")))
-            if sub == "heartbeat":
-                return self._json(_eco.heartbeat(p.get("id"), p.get("info")))
-            if sub == "send":
-                return self._json(_eco.dispatch(p.get("id"), p.get("command"), p.get("params")))
-            if sub == "send-group":
-                return self._json(_eco.dispatch_group(p.get("kind"), p.get("command"),
-                                                      p.get("params")))
-            return self._json({"ok": False, "message": f"Unknown ecosystem route '{sub}'"}, 404)
+                return self._json(_vid.summary())
+            if sub == "storyboard":
+                return self._json(_vid.storyboard(p))
+            if sub == "create":
+                return self._json(_vid.create(p))
+            if sub == "get":
+                proj = _vid.get(p.get("id"))
+                return self._json({"ok": True, "project": _vid._public(proj)} if proj
+                                  else {"ok": False, "message": "No such video project."})
+            if sub == "update":
+                return self._json(_vid.update(p.get("id"), p))
+            if sub == "destroy":
+                return self._json(_vid.destroy(p.get("id")))
+            if sub == "render":
+                return self._json(_vid.render(p.get("id"), p.get("renderer") or "webcanvas",
+                                              p.get("format") or "mp4"))
+            if sub == "stills":
+                return self._json(_vid.export_stills(p.get("id")))
+            if sub == "sheet":
+                proj = _vid.get(p.get("id"))
+                if not proj:
+                    return self._json({"ok": False, "message": "No such video project."}, 404)
+                idx = p.get("index")
+                if idx is None:
+                    svg = _vid.contact_sheet(proj["board"])
+                else:
+                    try:
+                        idx = int(idx)
+                    except Exception:
+                        return self._json({"ok": False, "message": "Scene index must be a number."}, 400)
+                    if not (0 <= idx < len(proj["board"]["scenes"])):
+                        return self._json({"ok": False, "message": "No such scene."}, 404)
+                    svg = _vid.scene_svg(proj["board"], idx)
+                return self._json({"ok": True, "svg": svg})
+            return self._json({"ok": False, "message": f"Unknown video route '{sub}'"}, 404)
+
+            # ── voice routines ───────────────────────────────────────
+        if path.startswith("/api/vcmd"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            # NOTE: `p` is already parsed by the group guard above. Do not
+            # read the body again here — rfile is a socket, and a second
+            # read() on an already-drained keep-alive connection BLOCKS until
+            # the client's timeout. That turned every /api/video and /api/vcmd
+            # call into a 20-second hang with an empty reply.
+            try:
+                from server import voice_routines as _vr
+            except Exception as e:
+                return self._json({"ok": False, "message": f"voice routines unavailable: {e}"}, 500)
+            sub = path[len("/api/vcmd"):].strip("/")
+            if sub in ("", "summary", "routines"):
+                return self._json(_vr.summary())
+            if sub == "parse":
+                return self._json(_vr.run(p.get("text")))
+            if sub == "define":
+                return self._json(_vr.define(p.get("name"), p.get("phrase"), p.get("steps")))
+            if sub == "forget":
+                return self._json(_vr.forget(p.get("name")))
+            if sub == "reset":
+                return self._json(_vr.reset_session())
+            if sub == "session":
+                return self._json({"ok": True, "session": _vr.session_state()})
+            return self._json({"ok": False, "message": f"Unknown voice-command route '{sub}'"}, 404)
 
         if path != "/api/action":
             return self._json({"ok": False, "message": "Not found"}, 404)

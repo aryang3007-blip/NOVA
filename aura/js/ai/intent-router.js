@@ -14,6 +14,10 @@
  *   3. TOOL/ACTION   — desktop actions: launch app, volume, screenshot
  *   3b. DOC         — document creation ("make a ppt on X") — deterministic,
  *                     so the PPT generator never depends on the LLM's mood
+ *   3c. VIDEO       — video production ("make a 30s video about rain"). Sits
+ *                     BELOW doc on purpose: "make a video" and "make a ppt" are
+ *                     the same shape, and a document request that mentions a
+ *                     video should still be a document.
  *   4. MATH          — arithmetic, unit conversion  ← BEFORE knowledge
  *   5. LOCAL         — time, memory recall, vision, self-description
  *   6. WEB           — weather, news, markets, Wikipedia
@@ -33,7 +37,7 @@ import { matchGuide } from './guide.js';
 import { detectDocRequest, DOC_QUESTION } from './doc-agent.js';
 
 export const PRIORITY = {
-  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, GAMEPLAY: 2.6, TOOL: 3, DOC: 3.5, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CAPABILITY: 7.5, CONVERSATION: 8,
+  SAFETY: 1, SYSTEM: 2, MODEL3D: 2.5, GAMEPLAY: 2.6, TOOL: 3, DOC: 3.5, VIDEO: 3.6, MATH: 4, GUIDE: 5, LOCAL: 6, WEB: 7, CAPABILITY: 7.5, CONVERSATION: 8,
 };
 
 export const ROUTE = {
@@ -43,6 +47,7 @@ export const ROUTE = {
   GAMEPLAY: 'gameplay',
   CAPABILITY: 'capability',
   DOC: 'doc',
+  VIDEO: 'video',
 };
 
 /**
@@ -169,6 +174,69 @@ export function checkDoc(text) {
   return {
     route: ROUTE.DOC, priority: PRIORITY.DOC, confidence: 0.93,
     reason: `doc:${req.kind}`, payload: { doc: req },
+  };
+}
+
+/* ── stage 3c: video production ───────────────────────────────────────── */
+
+/**
+ * Video production is claimed only when the wording is unambiguously about
+ * making a video. A deliberate non-match list keeps two common mistakes out:
+ *
+ *   "how do I make a video"     — advice, not production (VIDEO_QUESTION)
+ *   "play that video"           — playback, not production
+ *   "make a video call"         — neither, and the user did not mean us
+ *
+ * The duration/topic slots are parsed here so the studio page can open with
+ * the board already filling in, rather than the user retyping what they just
+ * said out loud.
+ */
+const VIDEO_NOUN = /\b(video|film|trailer|reel|storyboard|montage|timelapse|animation|clip)\b/i;
+const VIDEO_VERB = /\b(make|create|produce|build|generate|film|shoot|render|record|edit|cut)\b/i;
+const VIDEO_QUESTION = /\b(how (?:do|can|should) i|how to|what(?:'s| is) the best|any tips|guide to|tutorial)\b/i;
+const VIDEO_PLAYBACK = /\b(play|watch|pause|resume|rewind|skip|seek)\b.*\b(video|film|clip|trailer)\b/i;
+const VIDEO_CALL = /\bvideo ?(?:call|chat|conference|meeting)\b/i;
+
+/**
+ * @param {string} text
+ * @returns {{route:string,priority:number,confidence:number,reason:string,payload:object}|null}
+ */
+export function checkVideo(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 400) return null;
+  if (!VIDEO_NOUN.test(t)) return null;
+  if (VIDEO_CALL.test(t)) return null;
+  if (VIDEO_QUESTION.test(t)) return null;
+  if (VIDEO_PLAYBACK.test(t)) return null;
+  // A noun alone is not a request ("the video is broken"); require a verb.
+  if (!VIDEO_VERB.test(t)) return null;
+
+  // Duration: "30 second", "2 minute", "90s", "1.5 min".
+  let seconds = null;
+  // The unit group must accept the plural INSIDE the alternation: `second\b`
+  // never matches "seconds", because \b sits between "d" and "s" only when
+  // the word ends there. That silently dropped every plural duration.
+  const dur = /(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b/i.exec(t);
+  if (dur) {
+    const n = parseFloat(dur[1]);
+    const u = dur[2].toLowerCase();
+    const mult = u.startsWith('h') ? 3600 : (u.startsWith('m') ? 60 : 1);
+    seconds = Math.round(n * mult);
+    // Ignore nonsense that is almost certainly not a duration.
+    if (!isFinite(seconds) || seconds < 3 || seconds > 900) seconds = null;
+  }
+
+  // Topic: "about rain", "on the ocean", "covering X".
+  let topic = '';
+  const tpic = /\b(?:about|on|covering|explaining|for)\s+([a-z0-9][^.,;!?]{2,80})/i.exec(t);
+  if (tpic) topic = tpic[1].trim();
+
+  return {
+    route: ROUTE.VIDEO,
+    priority: PRIORITY.VIDEO,
+    confidence: 0.9,
+    reason: `video:${seconds ? seconds + 's' : 'open'}`,
+    payload: { video: { seconds, topic, raw: t } },
   };
 }
 
@@ -609,6 +677,7 @@ export class IntentRouter {
       { name: 'gameplay', priority: PRIORITY.GAMEPLAY, fn: (t) => checkGameplay(t) },
       { name: 'tool', priority: PRIORITY.TOOL, fn: (t, c) => checkTool(t, c) },
       { name: 'doc', priority: PRIORITY.DOC, fn: (t) => checkDoc(t) },
+      { name: 'video', priority: PRIORITY.VIDEO, fn: (t) => checkVideo(t) },
       { name: 'math', priority: PRIORITY.MATH, fn: (t) => checkMath(t) },
       { name: 'guide', priority: PRIORITY.GUIDE, fn: (t, c) => checkGuide(t, c) },
       { name: 'local', priority: PRIORITY.LOCAL, fn: (t) => checkLocal(t) },

@@ -23,6 +23,8 @@ let _loaded = false;    // true only after a SUCCESSFUL server read
 const LABELS = {
   'page.live': 'AURA Live',
   'page.phone': 'Phone companion',
+  'page.studio': 'Video Studio',
+  'page.voice': 'Voice console',
   'page.dev': 'Developer page',
   'page.db': 'Database manager',
   'dev.imageTest': 'Image production test UI',

@@ -39,23 +39,31 @@ const dockHtml = dock ? dock[0] : '';
 const labels = [...dockHtml.matchAll(/dock-lbl">([A-Z]+)</g)].map(m => m[1]);
 // CHAT and ECO appear twice on purpose: once as the side panel, once as a
 // full page. The page entries are appended after the panels.
-const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE', 'CHAT', 'ECO', 'DEV'];
+const WANT = ['CHAT', 'VISION', 'SYSTEM', 'STYLE', 'MIC', 'WAKE', 'VOICE',
+              'CHAT', 'ECO', 'STUDIO', 'VOICE', 'DEV'];
 ok(`dock is exactly ${WANT.join(', ')}`,
   JSON.stringify(labels) === JSON.stringify(WANT), `got ${JSON.stringify(labels)}`);
-// Three pages are sanctioned exceptions, each added on request and each with a
-// reason to be a page rather than a panel:
-//   · DEV  -- releases and diagnostics, never a panel
-//   · CHAT -- a full-window conversation surface, deliberately NOT the side
-//             panel, which lives inside the avatar shell
-//   · ECO  -- devices + workspace + confined browser: the edges AURA may touch
-// Pinned as a list so a fourth cannot creep in unnoticed.
-const WANT_PAGES = ['dock-chat', 'dock-eco', 'dock-dev'];
+// Five pages are sanctioned exceptions, each with a reason to be a page rather
+// than a panel:
+//   · CHAT   -- a full-window conversation surface, deliberately NOT the side
+//               panel, which lives inside the avatar shell
+//   · ECO    -- devices + workspace + confined browser: the edges AURA may touch
+//   · STUDIO -- video boarding + recording; the recorder needs a whole canvas
+//               and a MediaRecorder, neither of which fits in a panel
+//   · VOICE  -- the parse inspector: what was heard, what it resolved to, and
+//               the routines that can run. A diagnostic surface, like /dev.
+//   · DEV    -- releases and diagnostics, never a panel
+// Pinned as a list so a sixth cannot creep in unnoticed. Adding one here is
+// deliberately a two-file change: the dock and this list.
+const WANT_PAGES = ['dock-chat', 'dock-eco', 'dock-studio', 'dock-voice', 'dock-dev'];
 const links = [...dockHtml.matchAll(/<a\s[^>]*id="([^"]+)"/g)].map(m => m[1]);
 ok('the dock holds exactly the sanctioned pages',
   JSON.stringify(links) === JSON.stringify(WANT_PAGES), links.join(', ') || 'none');
 ok('the DEV link points at /dev', /id="dock-dev"[^>]*href="\/dev"/.test(dockHtml));
 ok('the CHAT link points at /chat', /id="dock-chat"[^>]*href="\/chat"/.test(dockHtml));
 ok('the ECO link points at /ecosystem', /id="dock-eco"[^>]*href="\/ecosystem"/.test(dockHtml));
+ok('the STUDIO link points at /studio', /id="dock-studio"[^>]*href="\/studio"/.test(dockHtml));
+ok('the VOICE page link points at /voice', /id="dock-voice"[^>]*href="\/voice"/.test(dockHtml));
 ok('every non-page dock entry is a panel button',
   [...dockHtml.matchAll(/<button[^>]*>/g)].length === WANT.length - WANT_PAGES.length,
   `${[...dockHtml.matchAll(/<button[^>]*>/g)].length} buttons`);

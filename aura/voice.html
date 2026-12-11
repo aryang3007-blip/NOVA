@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOVA · Voice</title>
+<style>
+  :root{
+    --bg:#08080b; --panel:#101018; --card:#15151f; --edge:#242433;
+    --fg:#ececf2; --dim:#a0a0b2; --faint:#6c6c80;
+    --accent:#4fd6ff; --good:#3ddc97; --bad:#ff6b6b; --warn:#ffcc66;
+    --mono:"SF Mono",Menlo,Consolas,monospace;
+    --font:"Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);
+       font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  header{display:flex;align-items:center;gap:14px;padding:14px 20px;
+         border-bottom:1px solid var(--edge);background:var(--panel);
+         position:sticky;top:0;z-index:20}
+  header h1{font-size:15px;margin:0;font-weight:600}
+  header .sub{color:var(--faint);font-size:12px}
+  header .spacer{flex:1}
+  .btn{background:var(--card);border:1px solid var(--edge);color:var(--fg);
+       padding:8px 14px;border-radius:8px;cursor:pointer;font-size:12.5px;
+       font-family:inherit;transition:background .12s,border-color .12s}
+  .btn:hover{background:#1c1c28;border-color:#33334a}
+  .btn.primary{background:var(--accent);color:#041318;border-color:var(--accent);font-weight:600}
+  .btn.listening{background:var(--bad);border-color:var(--bad);color:#fff}
+  .btn:disabled{opacity:.42;cursor:not-allowed}
+  main{max-width:1000px;margin:0 auto;padding:20px;display:grid;
+       grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+  @media (max-width:860px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--edge);border-radius:14px;
+        padding:16px;margin-bottom:16px}
+  .card h2{font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+           color:var(--dim);margin:0 0 12px;font-family:var(--mono);font-weight:500}
+  label.f{display:block;font-size:10.5px;letter-spacing:.12em;color:var(--faint);
+          font-family:var(--mono);margin-bottom:5px;text-transform:uppercase}
+  input,textarea,select{width:100%;background:var(--card);border:1px solid var(--edge);
+       color:var(--fg);border-radius:8px;padding:9px 11px;font-family:inherit;
+       font-size:13px;outline:none}
+  input:focus,textarea:focus{border-color:var(--accent)}
+  textarea{resize:vertical;min-height:64px;font-family:var(--mono);font-size:12px}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+  .note{padding:9px 12px;border-radius:9px;font-size:12.5px;margin:8px 0;
+        border:1px solid var(--edge);background:var(--card)}
+  .note.good{border-color:#1e5c40;background:#0c1f18;color:#8ff0c4}
+  .note.bad{border-color:#5c1e1e;background:#1f0c0c;color:#ffb3b3}
+  .note.warn{border-color:#5c4a1e;background:#1f1a0c;color:#ffd98a}
+
+  /* ── the mic ── */
+  .mic-wrap{display:flex;flex-direction:column;align-items:center;gap:14px;
+            padding:18px 0}
+  .orb{width:112px;height:112px;border-radius:50%;background:
+        radial-gradient(circle at 42% 38%,#1b2b33,#0a1015);
+        border:1px solid #24343d;display:flex;align-items:center;
+        justify-content:center;cursor:pointer;transition:all .18s;
+        font-size:30px;user-select:none}
+  .orb:hover{border-color:var(--accent)}
+  .orb.on{border-color:var(--bad);box-shadow:0 0 0 0 rgba(255,107,107,.6);
+          animation:ring 1.6s infinite}
+  @keyframes ring{
+    0%{box-shadow:0 0 0 0 rgba(255,107,107,.55)}
+    70%{box-shadow:0 0 0 22px rgba(255,107,107,0)}
+    100%{box-shadow:0 0 0 0 rgba(255,107,107,0)}
+  }
+  .heard{font-size:15px;color:var(--dim);text-align:center;min-height:24px;
+         max-width:520px;font-style:italic}
+  .heard b{color:var(--fg);font-style:normal}
+
+  /* ── results ── */
+  .act{border:1px solid var(--edge);border-radius:10px;padding:11px;margin-bottom:9px;
+       background:var(--card)}
+  .act-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .act-id{font-family:var(--mono);font-size:12px;color:var(--accent)}
+  .act-idx{font-family:var(--mono);font-size:10px;color:var(--faint)}
+  .pill{font-family:var(--mono);font-size:9.5px;padding:2px 7px;border-radius:4px;
+        background:#1e1e2c;color:var(--faint);text-transform:uppercase;
+        letter-spacing:.08em}
+  .pill.confirm{background:#33280c;color:var(--warn)}
+  .slotrow{display:flex;flex-wrap:wrap;gap:5px}
+  .slot{font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:5px;
+        background:#101820;border:1px solid #1d2a36;color:#7fc4e0}
+  .slot b{color:#c9ecff;font-weight:500}
+  .say{font-size:12.5px;color:var(--dim);margin-top:7px;font-style:italic}
+
+  .conf{background:#1f1a0c;border:1px solid #5c4a1e;border-radius:11px;
+        padding:13px;margin:10px 0}
+  .conf p{margin:0 0 10px;font-size:13px;color:#ffd98a}
+
+  /* ── transcript ── */
+  #transcript{font-family:var(--mono);font-size:11px;line-height:1.8;
+              max-height:300px;overflow:auto;color:var(--faint)}
+  #transcript .u{color:var(--fg)}
+  #transcript .r{color:var(--accent)}
+  #transcript .x{color:var(--bad)}
+  .rt{border:1px solid var(--edge);border-radius:9px;padding:10px;margin-bottom:8px;
+      background:var(--card)}
+  .rt-name{font-family:var(--mono);font-size:12px;color:var(--fg)}
+  .rt-phrase{font-size:11px;color:var(--faint);margin-top:2px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .chip{font-family:var(--mono);font-size:10.5px;padding:4px 9px;border-radius:6px;
+        background:#141822;border:1px solid #223040;color:#9ad4ec;cursor:pointer}
+  .chip:hover{border-color:var(--accent);color:#fff}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>VOICE</h1>
+  <span class="sub">say what you mean</span>
+  <span class="spacer"></span>
+  <button class="btn" id="btn-reset">CLEAR CONTEXT</button>
+  <a class="btn" href="/" title="Back to NOVA">◀ HOME</a>
+</header>
+
+<main>
+  <div>
+    <div class="card">
+      <h2>Listen</h2>
+      <div class="mic-wrap">
+        <div class="orb" id="orb" role="button" tabindex="0"
+             aria-label="Start listening">🎙</div>
+        <div class="heard" id="heard">Press the mic, or press <b>Space</b>.</div>
+        <div class="row" style="justify-content:center">
+          <button class="btn" id="btn-mic">START LISTENING</button>
+        </div>
+        <div id="speech-note"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Or type it</h2>
+      <div class="row">
+        <input id="typed" placeholder="um, could you turn off the lights in the kitchen"
+               autocomplete="off" style="flex:1;min-width:220px">
+        <button class="btn primary" id="btn-send">PARSE</button>
+      </div>
+      <div id="parse-out"></div>
+    </div>
+
+    <div class="card">
+      <h2>Transcript</h2>
+      <div id="transcript">Nothing yet.</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Confirmation</h2>
+      <div id="confirm-slot"><div class="note">Nothing waiting.</div></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btn-yes" style="flex:1">YES</button>
+        <button class="btn" id="btn-no" style="flex:1">NO</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Routines</h2>
+      <div id="routines"></div>
+      <div style="margin-top:12px">
+        <label class="f" for="rt-name">Name</label>
+        <input id="rt-name" placeholder="good morning" autocomplete="off">
+        <label class="f" for="rt-steps" style="margin-top:8px">Steps</label>
+        <textarea id="rt-steps" placeholder="turn on the lights and play something calm"></textarea>
+        <div class="row" style="margin-top:9px">
+          <button class="btn primary" id="btn-define" style="flex:1">TEACH</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>What it understands</h2>
+      <div id="intents" style="font-family:var(--mono);font-size:10.5px;
+           color:var(--faint);line-height:1.8"></div>
+    </div>
+  </div>
+</main>
+
+<script type="module" src="/js/voice-console.js"></script>
+</body>
+</html>

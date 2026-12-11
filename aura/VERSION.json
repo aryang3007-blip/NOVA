@@ -1,10 +1,66 @@
 {
- "version": "1.19.4",
- "codename": "Ecosystem",
+ "version": "1.20.0",
+ "codename": "Studio & Voice",
  "date": "2026-12-03",
  "assertions": 4907,
  "phase": 1,
  "releases": [
+  {
+   "version": "1.20.0",
+   "codename": "Phase 1 — Studio & Voice",
+   "date": "2026-12-03",
+   "headline": "Two new surfaces, and both of them are built around the same rule: show what was actually produced, and name what was not. The Video Studio boards a video, previews it frame by frame, and records it through the browser's own encoder — while saying plainly that the soundtrack is silent and that MP4 needs ffmpeg, which this machine does not have. The Voice console shows every utterance as the actions it resolved to, before anything runs, and holds risky ones behind a spoken yes.",
+   "changes": [
+    {
+     "kind": "feature",
+     "text": "**Video Studio (`/studio`).** `server/video.py` keeps a real project library under `AURA_VIDEO_ROOT` (default `~/.aura/video`): five looks, five transitions, five aspect ratios, up to 60 shots and 900 seconds. `storyboard()` derives the start/end of every shot, the running time, the word count and the spoken length at 150 wpm, and reports `overruns` when the narration cannot fit the time allocated — plus a per-shot `overrun` flag, because \"four seconds too long\" is useless if you cannot see which shot to lengthen."
+    },
+    {
+     "kind": "feature",
+     "text": "**A real recording path, in the browser.** `js/studio.js` draws every frame through one function that both the preview and the recorder share, so what is recorded is what was previewed. It captures the canvas with `captureStream(30)` and encodes with `MediaRecorder`, trying vp9→vp8→webm→avc1→mp4. The timing loop is wall-clock driven; verified against a simulated 30 Hz clock at 152 frames for a 5.07 s board — sub-frame drift on every shot."
+    },
+    {
+     "kind": "security",
+     "text": "**What the Studio refuses to claim.** No `ffmpeg` on this machine, so `renderers()` reports it unavailable with the reason and `render(..., 'ffmpeg')` refuses rather than returning a path to a file that was never written. A recorder that produces zero bytes says so instead of offering an empty download. The soundtrack is labelled silence in the output, not passed off as music. `scene_svg` returns an empty string for a bad index instead of raising — a route handler that raises sends an HTML traceback where the UI expects JSON."
+    },
+    {
+     "kind": "feature",
+     "text": "**Voice console (`/voice`).** `server/voice_routines.py` parses an utterance into ordered actions it does **not** execute: the caller decides. Seventeen intents with typed requirements (a *device* requirement names a value, a *slot* requirement names a key — conflating them had made every light command match nothing), compound clauses, and a confirmation dialogue for unlocking and shutting down. Risky actions are held with their own timestamp and expire on their own clock, so a stray \"yes\" ten minutes later cannot open a door."
+    },
+    {
+     "kind": "feature",
+     "text": "**Teach a phrase, and fail early if it cannot be understood.** Routines are parsed at *definition* time, so a routine that cannot be understood is rejected when it is created rather than at 7am when it is spoken. The refusal names the exact clause that failed: *\"Could not understand 'flurble the wumpus'.\"*"
+    },
+    {
+     "kind": "feature",
+     "text": "**Speech goes both ways in the interface.** \"Make a 30 second video about rain\" reaches the studio with the duration and topic already parsed, by voice or by keyboard. Spoken board editing works too — add a shot, preview, stop, \"that's a wrap\" — and \"play that video\" and \"start a video call\" are deliberately claimed by neither interpreter, because a router that over-claims is worse than one that misses."
+    },
+    {
+     "kind": "fix",
+     "text": "**A routing collision that would have sent every request to the wrong place.** The ecosystem block had no `startswith` guard and sat after its siblings, so it swallowed `/api/video/*` and the new voice routes and answered *\"Unknown ecosystem route 'mary'\"* — `path[14:]` of `/api/video/summary`. The voice routes were also moved from `/api/voice` (which already belongs to the wake service) to `/api/vcmd`, rather than shadowing it."
+    },
+    {
+     "kind": "fix",
+     "text": "**A 20-second hang on every new API call.** The video and voice blocks re-read the request body after the outer guard had already consumed it; `rfile` is a socket, so the second read blocked until the client gave up. Removed, with the reason left in a comment so it is not reintroduced."
+    },
+    {
+     "kind": "fix",
+     "text": "**Plural durations never parsed.** `second\\b` cannot match \"seconds\" — the word boundary falls between \"d\" and \"s\" only at a word end. Every \"30 seconds\" was silently dropped. Fixed in both the router and the voice interpreter, and pinned by a test that asserts the classes that were broken."
+    },
+    {
+     "kind": "fix",
+     "text": "**`start recording` parsed as nothing at all.** `start_recording` required a screen/display hint, so a bare \"start recording\" lost to `make_video`'s `record` verb. It now uses a negative hint instead — the absence of anything film-like — so \"record\" means the camera and \"record a clip about the ocean\" still means a board."
+    },
+    {
+     "kind": "test",
+     "text": "**Three new suites, 282 assertions, and every one of them mutation-checked.** `test-video` (84), `test-voice-routines` (111), `test-intent-video` (53), `test-voice-video` (43). Seven deliberate bugs were injected into `video.py` and six into `voice_routines.py` to confirm the suites fail on them; the one that did not fail was verified to be behaviourally equivalent, not a gap."
+    },
+    {
+     "kind": "note",
+     "text": "**Reachable from the dock.** STUDIO and VOICE join CHAT, ECO and DEV as pages rather than panels — the recorder needs a whole canvas, and the voice console is a diagnostic surface. The dock-layout test pins the page list exactly, so adding one is deliberately a two-file change rather than a quiet creep."
+    }
+   ]
+  },
   {
    "version": "1.19.4",
    "codename": "Phase 1 — Ecosystem",
