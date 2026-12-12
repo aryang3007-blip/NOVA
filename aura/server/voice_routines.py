@@ -40,6 +40,8 @@ import time
 MAX_UTTERANCE = 1200
 MAX_ROUTINES = 200
 CONTEXT_TTL = 120.0          # seconds a follow-up can refer back to the last turn
+MAX_VIDEO_SECONDS = 900      # mirrors video.MAX_SECONDS; kept local so this module
+                            # still imports nothing but the stdlib
 
 _lock = threading.RLock()
 _routines: dict = {}
@@ -422,6 +424,95 @@ _CONFIRM_WORDS = re.compile(r"^(?:yes|yeah|yep|do it|confirm|go ahead|affirmativ
 _CANCEL_WORDS = re.compile(r"^(?:no|nope|cancel|stop|don'?t|never ?mind|forget it)$", re.I)
 
 
+_REFINE_PRONOUN = re.compile(r"\b(it|that|this|them)\b", re.I)
+_LONGER = re.compile(r"\b(longer|more time|slower|too fast|too quick)\b", re.I)
+_SHORTER = re.compile(r"\b(shorter|quicker|faster|too slow|too long)\b", re.I)
+_MORE = re.compile(r"^(?:do (?:it|that) again|again|one more|repeat(?: that)?)$", re.I)
+_OFF = re.compile(r"^(?:turn (?:it|that) off|switch (?:it|that) off|shut (?:it|that) off|"
+                  r"stop (?:it|that)|cancel (?:it|that)|undo(?: that)?)$", re.I)
+_DURATION_INTENT = {"make_video"}
+
+
+def _refine(text: str, state: dict) -> dict | None:
+    """Resolve a follow-up against the previous command, or None.
+
+    Deliberately narrow. This only fires when the utterance clearly refers back
+    ("it", "that") or is a bare continuation ("again"). Anything with its own
+    verb is parsed normally, because guessing there is how a voice assistant
+    ends up doing something nobody asked for.
+    """
+    prev_i = state.get("lastIntent")
+    prev_s = dict(state.get("lastSlots") or {})
+    if not prev_i or not prev_s:
+        return None
+    age = time.time() - (state.get("at") or 0)
+    if age > CONTEXT_TTL:
+        return None
+
+    t = text.strip()
+
+    # "turn it off" / "stop that" — act on the previous DEVICE, not the literal
+    # word. Only for the power intents, where "it" has an unambiguous meaning.
+    if _OFF.match(t):
+        dev = prev_s.get("device")
+        if not dev:
+            return None
+        # "off" means off. The first version toggled, so saying it twice turned
+        # the fan back ON — a voice command that does the opposite of what it
+        # says is exactly the kind of thing that must not ship.
+        return {"intent": "power_off",
+                "action": "ecosystem.send",
+                "slots": {"text": t, "device": dev, "level": 0},
+                "say": "Turning the " + dev + " off.",
+                "clause": t}
+
+    # "again" carries no pronoun, so it has to be checked BEFORE the pronoun
+    # guard — that ordering bug made the most obvious follow-up a no-match.
+    if _MORE.match(t):
+        return {"intent": prev_i,
+                "action": next((e["spec"]["action"] for e in _INTENT_RX
+                                if e["spec"]["id"] == prev_i), "ecosystem.send"),
+                "slots": {**prev_s, "text": t},
+                "say": "Again.", "clause": t}
+
+    if not _REFINE_PRONOUN.search(t):
+        return None
+
+    # "make it longer" / "make that shorter" — a duration change on a video.
+    if prev_i in _DURATION_INTENT and (_LONGER.search(t) or _SHORTER.search(t)):
+        cur = prev_s.get("seconds")
+        try:
+            cur = int(cur) if cur else 30
+        except (TypeError, ValueError):
+            cur = 30
+        # Proportional, and bounded: a doubling is a recognisable change, and
+        # anything that would pass the module limit is refused rather than
+        # clamped silently.
+        new = int(cur * (1.6 if _LONGER.search(t) else 0.6))
+        new = max(3, min(MAX_VIDEO_SECONDS, new))
+        if new == cur:
+            return None
+        return {"intent": "make_video", "action": "video.create",
+                "slots": {**prev_s, "text": t, "seconds": new},
+                "say": f"Making that {new} seconds instead.",
+                "clause": t}
+
+    # "make that 2 minutes" — an explicit new duration for the same video.
+    if prev_i in _DURATION_INTENT:
+        d = re.search(r"(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)\b", t)
+        if d:
+            n = float(d.group(1))
+            u = d.group(2).lower()
+            secs = int(n * (3600 if u.startswith("h") else 60 if u.startswith("m") else 1))
+            if 3 <= secs <= MAX_VIDEO_SECONDS:
+                return {"intent": "make_video", "action": "video.create",
+                        "slots": {**prev_s, "text": t, "seconds": secs},
+                        "say": f"Making that {secs} seconds.",
+                        "clause": t}
+
+    return None
+
+
 def parse(text: str, session: bool = True) -> dict:
     """
     Parse one utterance into zero or more actions, in order.
@@ -461,6 +552,27 @@ def parse(text: str, session: bool = True) -> dict:
                     "actions": [pend] if follow == "confirm" else [],
                     "needsConfirm": False, "understood": True,
                     "message": ("Confirmed." if follow == "confirm" else "Cancelled.")}
+
+    # ── follow-ups that refer back to the previous command ──────────────
+    # lastIntent/lastSlots were recorded and never read, so "make it longer"
+    # and "turn it off" fell through to "did not match anything". A voice
+    # assistant that forgets the previous sentence is a command line with extra
+    # steps, and these three phrasings cover most of what people actually say
+    # next.
+    refined = _refine(t, state)
+    if refined:
+        # _refine() returns ONE action in _match()'s shape; parse() must return
+        # the list, because every caller (and the console) iterates `actions`.
+        action = {**refined, "needsConfirm": False}
+        with _lock:
+            _session.update({"at": time.time(),
+                             "turn": int(_session["turn"]) + 1,
+                             "lastIntent": action["intent"],
+                             "lastSlots": action["slots"]})
+            _session["pending"] = None
+        return {"ok": True, "actions": [action], "needsConfirm": False,
+                "understood": True, "followUp": None, "text": t,
+                "refinedFrom": state["lastIntent"]}
 
     clauses = split_clauses(t)
     actions = []

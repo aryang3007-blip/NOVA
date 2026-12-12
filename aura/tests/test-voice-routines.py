@@ -13,6 +13,7 @@ not merely that something came back.
 """
 import os
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -232,6 +233,111 @@ ok("a stale 'yes' does NOT fire the old action",
 ok("stale context was dropped", V.session_state().get("pending") is None)
 
 # ══════════════════════════════════════════════════════════════════
+# ══════════════════════════════════════════════════════════════════════
+section("follow-ups: the previous sentence is remembered, for 2 minutes")
+
+
+def _follow(seq):
+    """Run a sequence and return the last parse."""
+    V.reset_session()
+    r = None
+    for x in seq:
+        r = V.run(x)
+    return r
+
+
+def _act(r, i=0):
+    """First action, or {} — so a missing action FAILS a test instead of
+    raising IndexError and aborting the whole suite. Two mutations escaped as
+    "crashes" before this existed, and a crash is not a caught bug."""
+    acts = (r or {}).get("actions") or []
+    return acts[i] if len(acts) > i else {}
+
+
+r = _follow(["make a 30 second video about rain", "make it longer"])
+ok("'make it longer' refers back to the video",
+   [a["intent"] for a in r.get("actions", [])] == ["make_video"], str(r.get("actions")))
+ok("...and lengthens it rather than starting over",
+   _act(r).get("slots", {}).get("seconds", 0) > 30, str(_act(r).get("slots")))
+ok("...and keeps the topic", _act(r).get("slots", {}).get("topic") == "rain",
+   str(_act(r).get("slots")))
+ok("...and says what it did", "seconds" in (_act(r).get("say") or ""),
+   str(_act(r).get("say")))
+
+r = _follow(["make a 30 second video about rain", "make it shorter"])
+ok("'make it shorter' shortens", _act(r).get("slots", {}).get("seconds", 999) < 30,
+   str(_act(r).get("slots")))
+
+r = _follow(["make a video about rain", "make that 2 minutes"])
+ok("'make that 2 minutes' sets an explicit duration",
+   _act(r).get("slots", {}).get("seconds") == 120, str(_act(r).get("slots")))
+ok("...and keeps the topic", _act(r).get("slots", {}).get("topic") == "rain")
+
+# "turn it off" must be idempotent, NOT a toggle. Saying an off-command twice
+# and getting the device switched back ON is the worst possible behaviour.
+r = _follow(["turn on the fan", "turn it off"])
+ok("'turn it off' acts on the previous device",
+   (_act(r).get("intent"), _act(r).get("slots", {}).get("device")) == ("power_off", "fan"),
+   str(_act(r)))
+r = _follow(["turn on the fan", "turn it off", "turn it off"])
+ok("saying 'turn it off' twice still means OFF, never a toggle",
+   _act(r).get("intent") == "power_off", str(_act(r)))
+for _phrase in ("shut it off", "stop that", "cancel that"):
+    r = _follow(["turn on the speaker", _phrase])
+    ok(f"{_phrase!r} also means off",
+       _act(r).get("intent") == "power_off", str(_act(r)))
+
+r = _follow(["make a 30 second video about rain", "make it longer", "again"])
+ok("'again' repeats the previous action",
+   _act(r).get("intent") == "make_video", str(_act(r)))
+ok("...with the same values, not a fresh guess",
+   _act(r).get("slots", {}).get("seconds") == 48, str(_act(r).get("slots")))
+
+# ── and it must not over-reach ──
+V.reset_session()
+ok("'make it longer' with nothing to refer back to is not understood",
+   V.run("make it longer").get("understood") is False)
+V.reset_session()
+ok("'turn it off' with nothing to refer back to is not understood",
+   V.run("turn it off").get("understood") is False)
+V.reset_session()
+ok("'again' with nothing to refer back to is not understood",
+   V.run("again").get("understood") is False)
+
+# context expires
+V.reset_session()
+V.run("make a 30 second video about rain")
+V._session["at"] = 0                     # long ago
+ok("a follow-up after CONTEXT_TTL does not resolve",
+   V.run("make it longer").get("understood") is False)
+
+# A half-populated session is the shape a bug leaves behind: an intent with no
+# slots, or slots with no intent. Neither may produce a refinement.
+V.reset_session()
+V._session.update({"lastIntent": "make_video", "lastSlots": {}, "at": time.time()})
+ok("an intent with no slots does not refine",
+   V.run("make it longer").get("understood") is False,
+   str(V.run("make it longer").get("actions")))
+V.reset_session()
+V._session.update({"lastIntent": None, "lastSlots": {"seconds": 30}, "at": time.time()})
+ok("slots with no intent do not refine",
+   V.run("make it longer").get("understood") is False,
+   str(V.run("make it longer").get("actions")))
+
+# an utterance with its own verb is parsed normally, never "refined"
+V.reset_session()
+V.run("make a 30 second video about rain")
+for phrase, want in [("turn off the lights", "lights_off"),
+                     ("play some jazz", "play_media"),
+                     ("lock the door", "lock"),
+                     ("make a video about snow", "make_video")]:
+    r = V.run(phrase)
+    ok(f"{phrase!r} is parsed on its own merits",
+       [a["intent"] for a in r.get("actions", [])] == [want], str(r.get("actions")))
+    ok("  ...and is not marked as a refinement", "refinedFrom" not in r,
+       str(r.get("refinedFrom")))
+
+
 section("routines: parsed at DEFINITION time, not at 7am tomorrow")
 V.reset_session()
 for r in V.list_routines():
