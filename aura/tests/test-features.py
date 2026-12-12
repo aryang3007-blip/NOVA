@@ -1031,9 +1031,19 @@ ok("serve.py feeds the recent ring",
 try:
     from server import devtools as _dt
     _sm = _dt.sitemap()
-    ok("sitemap lists 9 pages (Phase 0 in, /dev excluded)",
-       len(_sm) == 9 and "/phase0" in {p["path"] for p in _sm}
-       and "/dev" not in {p["path"] for p in _sm})
+    # 14 since Studio, Voice, Chat, Ecosystem and Forge were registered. The
+    # count is pinned on purpose: a page that gains a route without gaining a
+    # sitemap entry is exactly the bug this caught. tests/test-devtools-sitemap.py
+    # now derives the expected set from serve.py instead of pinning a number,
+    # so this check is the belt to that one's braces.
+    _paths = {p["path"] for p in _sm}
+    ok("sitemap lists every page (Phase 0 in, /dev excluded)",
+       len(_sm) == 14 and "/phase0" in _paths and "/dev" not in _paths,
+       f"{len(_sm)} pages: {sorted(_paths)}")
+    ok("sitemap includes the Studio and Voice pages",
+       {"/studio", "/voice"} <= _paths, str(sorted(_paths)))
+    ok("sitemap includes the Chat and Ecosystem pages",
+       {"/chat", "/ecosystem"} <= _paths, str(sorted(_paths)))
     ok("links validation rejects js urls",
        _dt.valid_url("javascript:alert(1)") is None
        and _dt.valid_url("/games") == "/games")

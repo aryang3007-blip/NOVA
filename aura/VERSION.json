@@ -1,409 +1,421 @@
 {
- "version": "1.20.0",
- "codename": "Studio & Voice",
- "date": "2026-12-03",
- "assertions": 4907,
- "phase": 1,
- "releases": [
-  {
-   "version": "1.20.0",
-   "codename": "Phase 1 — Studio & Voice",
-   "date": "2026-12-03",
-   "headline": "Two new surfaces, and both of them are built around the same rule: show what was actually produced, and name what was not. The Video Studio boards a video, previews it frame by frame, and records it through the browser's own encoder — while saying plainly that the soundtrack is silent and that MP4 needs ffmpeg, which this machine does not have. The Voice console shows every utterance as the actions it resolved to, before anything runs, and holds risky ones behind a spoken yes.",
-   "changes": [
+  "version": "1.20.0",
+  "codename": "Studio & Voice",
+  "date": "2026-12-03",
+  "assertions": 4839,
+  "phase": 1,
+  "releases": [
     {
-     "kind": "feature",
-     "text": "**FIT NARRATION.** `storyboard()` reported \"the narration is 4s too long\" and stopped there — a report with no remedy is half a feature, and the remedy is not obvious, because the only lever that keeps the script intact is lengthening the pictures. `video.py::fit()` lengthens only the shots whose own line cannot fit, spreads any remaining shortfall, and returns every edit as `{index, from, to, reason}`. It never truncates narration: cutting the user's words is their decision, not a duration calculator's. When it cannot help it refuses with the arithmetic — *\"Still 160.0s of narration against 120.0s of pictures.\"*"
+      "version": "1.20.0",
+      "codename": "Phase 1 — Studio & Voice",
+      "date": "2026-12-03",
+      "headline": "Two new surfaces, and both of them are built around the same rule: show what was actually produced, and name what was not. The Video Studio boards a video, previews it frame by frame, and records it through the browser's own encoder — while saying plainly that the soundtrack is silent and that MP4 needs ffmpeg, which this machine does not have. The Voice console shows every utterance as the actions it resolved to, before anything runs, and holds risky ones behind a spoken yes.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "`/dev` sitemap listed only the pages it was built with. `/chat`, `/ecosystem`, `/studio`, `/voice` and `/forge` all had routes in `serve.py` and links in the dock, and all five were invisible on the one page whose job is to say what exists. `devtools.PAGES` is the sole input to `sitemap()` — nothing scans the router — so a page could be finished, flagged, tested and unreachable from `/dev` at the same time. All five are registered; the sitemap is 14 pages and every one of them answers 200."
+        },
+        {
+          "kind": "test",
+          "text": "New `tests/test-devtools-sitemap.py` (134 assertions) parses `serve.py` for page routes and fails if any of them is absent from `devtools.PAGES`. It is deliberately not a pinned list: add a page with a route and forget the sitemap, and the suite tells you. `/dev` is the sole allowed omission — the sitemap lives on it, so listing itself is noise — and that exclusion is itself asserted so it cannot quietly grow."
+        },
+        {
+          "kind": "fix",
+          "text": "Release notes were reachable but unguarded. `/api/version` returns `VERSION.json` whole and `dev.html` renders it, but no test checked that the newest release was first, carried a change list, or was not silently sliced server-side. The sitemap suite now asserts all three, so a release that ships without notes fails a test instead of going unnoticed on `/dev`."
+        },
+        {
+          "kind": "feature",
+          "text": "**FIT NARRATION.** `storyboard()` reported \"the narration is 4s too long\" and stopped there — a report with no remedy is half a feature, and the remedy is not obvious, because the only lever that keeps the script intact is lengthening the pictures. `video.py::fit()` lengthens only the shots whose own line cannot fit, spreads any remaining shortfall, and returns every edit as `{index, from, to, reason}`. It never truncates narration: cutting the user's words is their decision, not a duration calculator's. When it cannot help it refuses with the arithmetic — *\"Still 160.0s of narration against 120.0s of pictures.\"*"
+        },
+        {
+          "kind": "feature",
+          "text": "**Voice follow-ups that actually refer back.** `lastIntent`/`lastSlots` were recorded on every parse and never read, so *\"make it longer\"* after *\"make a 30 second video about rain\"* fell through to *did not match anything*. Four shapes now resolve against the previous sentence: longer/shorter (proportional, keeping the topic), an explicit new duration, *\"turn it off\"* against the previous device, and *\"again\"*. It expires with the context TTL and refuses to fire when there is nothing to refer back to. Deliberately narrow — anything carrying its own verb is parsed on its own merits, because guessing there is how a voice assistant does something nobody asked for."
+        },
+        {
+          "kind": "fix",
+          "text": "**\"Turn it off\" toggled, and said so twice turned the device back ON.** A voice command that does the opposite of what it says is the kind of thing that must not ship. Off now means off, and *\"shut it off\"*, *\"stop that\"* and *\"cancel that\"* all resolve the same way. A second bug in the same feature: *\"again\"* was checked after the pronoun guard, so the one follow-up that carries no pronoun could never fire."
+        },
+        {
+          "kind": "feature",
+          "text": "**The console shows what you can say next.** Follow-up chips are generated from the parse that just happened — *make it longer*, *make that 2 minutes*, *turn off the fan* — so the context the server is holding is visible rather than a hidden trick. Chips appear only where the server can actually honour them, and they submit through the same path as speech."
+        },
+        {
+          "kind": "test",
+          "text": "**Assertions: 331 → 383, and every new one mutation-checked.** Six deliberate bugs were injected into the follow-up logic and six into `fit()`; all twelve now fail cleanly. Two originally escaped only by *crashing* the suite with an `IndexError` rather than failing an assertion — which is not the same as being caught — so the tests now index defensively and a missing action fails loudly."
+        },
+        {
+          "kind": "feature",
+          "text": "**Scene kinds are real.** `kind` was normalised, stored, validated and then ignored by both renderers, so a *stat* slide, a *quote* slide and a plain *shot* came out identical. A statistic now puts its figure at the largest type on the card with a rule beneath it; a quote is italic, with an opening mark and an attribution; a title card is centred over a rule. The browser renderer and the SVG renderer implement the same four layouts, because the preview, the recorded frames and the exported still must show the same picture — and a test asserts they agree."
+        },
+        {
+          "kind": "fix",
+          "text": "**A typographic collision found by arithmetic, not by eye.** The first stat layout put its accent rule at `figure_baseline + 14px`; for a 367px figure that is inside the descenders of \"87%\". There is no font renderer in this environment, so the bug was caught by computing the ascent/descent box rather than by squinting at a PNG. The rule now sits at `baseline + 0.24*size + 10` and the label starts below it, pinned by assertions in both the Python and the canvas suites."
+        },
+        {
+          "kind": "fix",
+          "text": "**The voice console no longer listens to itself.** It drove its own `SpeechRecognition`, bypassing the half-duplex machinery in `js/voice/speech.js`, so it would transcribe NOVA's own confirmation prompts and parse them as commands — indistinguishable, to the user, from the assistant acting on its own. It now uses `SpeechInput`/`SpeechOutput`: the mic is muted *synchronously* before recognition is aborted (Chrome still fires buffered results after `stop()`), the 900ms acoustic tail is waited out, and suppressed utterances are logged rather than hidden so the guard is visible."
+        },
+        {
+          "kind": "feature",
+          "text": "**Voice replies are spoken, so the loop closes without the screen.** Every parse is read back through `SpeechOutput` — *\"Turning the lights off.\"* — and going through that path is exactly what arms the echo guard. Saying and hearing are the same change."
+        },
+        {
+          "kind": "feature",
+          "text": "**Video Studio (`/studio`).** `server/video.py` keeps a real project library under `AURA_VIDEO_ROOT` (default `~/.aura/video`): five looks, five transitions, five aspect ratios, up to 60 shots and 900 seconds. `storyboard()` derives the start/end of every shot, the running time, the word count and the spoken length at 150 wpm, and reports `overruns` when the narration cannot fit the time allocated — plus a per-shot `overrun` flag, because \"four seconds too long\" is useless if you cannot see which shot to lengthen."
+        },
+        {
+          "kind": "feature",
+          "text": "**A real recording path, in the browser.** `js/studio.js` draws every frame through one function that both the preview and the recorder share, so what is recorded is what was previewed. It captures the canvas with `captureStream(30)` and encodes with `MediaRecorder`, trying vp9→vp8→webm→avc1→mp4. The timing loop is wall-clock driven; verified against a simulated 30 Hz clock at 152 frames for a 5.07 s board — sub-frame drift on every shot."
+        },
+        {
+          "kind": "security",
+          "text": "**What the Studio refuses to claim.** No `ffmpeg` on this machine, so `renderers()` reports it unavailable with the reason and `render(..., 'ffmpeg')` refuses rather than returning a path to a file that was never written. A recorder that produces zero bytes says so instead of offering an empty download. The soundtrack is labelled silence in the output, not passed off as music. `scene_svg` returns an empty string for a bad index instead of raising — a route handler that raises sends an HTML traceback where the UI expects JSON."
+        },
+        {
+          "kind": "feature",
+          "text": "**Voice console (`/voice`).** `server/voice_routines.py` parses an utterance into ordered actions it does **not** execute: the caller decides. Seventeen intents with typed requirements (a *device* requirement names a value, a *slot* requirement names a key — conflating them had made every light command match nothing), compound clauses, and a confirmation dialogue for unlocking and shutting down. Risky actions are held with their own timestamp and expire on their own clock, so a stray \"yes\" ten minutes later cannot open a door."
+        },
+        {
+          "kind": "feature",
+          "text": "**Teach a phrase, and fail early if it cannot be understood.** Routines are parsed at *definition* time, so a routine that cannot be understood is rejected when it is created rather than at 7am when it is spoken. The refusal names the exact clause that failed: *\"Could not understand 'flurble the wumpus'.\"*"
+        },
+        {
+          "kind": "feature",
+          "text": "**Speech goes both ways in the interface.** \"Make a 30 second video about rain\" reaches the studio with the duration and topic already parsed, by voice or by keyboard. Spoken board editing works too — add a shot, preview, stop, \"that's a wrap\" — and \"play that video\" and \"start a video call\" are deliberately claimed by neither interpreter, because a router that over-claims is worse than one that misses."
+        },
+        {
+          "kind": "fix",
+          "text": "**A routing collision that would have sent every request to the wrong place.** The ecosystem block had no `startswith` guard and sat after its siblings, so it swallowed `/api/video/*` and the new voice routes and answered *\"Unknown ecosystem route 'mary'\"* — `path[14:]` of `/api/video/summary`. The voice routes were also moved from `/api/voice` (which already belongs to the wake service) to `/api/vcmd`, rather than shadowing it."
+        },
+        {
+          "kind": "fix",
+          "text": "**A 20-second hang on every new API call.** The video and voice blocks re-read the request body after the outer guard had already consumed it; `rfile` is a socket, so the second read blocked until the client gave up. Removed, with the reason left in a comment so it is not reintroduced."
+        },
+        {
+          "kind": "fix",
+          "text": "**Plural durations never parsed.** `second\\b` cannot match \"seconds\" — the word boundary falls between \"d\" and \"s\" only at a word end. Every \"30 seconds\" was silently dropped. Fixed in both the router and the voice interpreter, and pinned by a test that asserts the classes that were broken."
+        },
+        {
+          "kind": "fix",
+          "text": "**`start recording` parsed as nothing at all.** `start_recording` required a screen/display hint, so a bare \"start recording\" lost to `make_video`'s `record` verb. It now uses a negative hint instead — the absence of anything film-like — so \"record\" means the camera and \"record a clip about the ocean\" still means a board."
+        },
+        {
+          "kind": "test",
+          "text": "**Three new suites, 282 assertions, and every one of them mutation-checked.** `test-video` (84), `test-voice-routines` (111), `test-intent-video` (53), `test-voice-video` (43). Seven deliberate bugs were injected into `video.py` and six into `voice_routines.py` to confirm the suites fail on them; the one that did not fail was verified to be behaviourally equivalent, not a gap."
+        },
+        {
+          "kind": "note",
+          "text": "**Reachable from the dock.** STUDIO and VOICE join CHAT, ECO and DEV as pages rather than panels — the recorder needs a whole canvas, and the voice console is a diagnostic surface. The dock-layout test pins the page list exactly, so adding one is deliberately a two-file change rather than a quiet creep."
+        }
+      ]
     },
     {
-     "kind": "feature",
-     "text": "**Voice follow-ups that actually refer back.** `lastIntent`/`lastSlots` were recorded on every parse and never read, so *\"make it longer\"* after *\"make a 30 second video about rain\"* fell through to *did not match anything*. Four shapes now resolve against the previous sentence: longer/shorter (proportional, keeping the topic), an explicit new duration, *\"turn it off\"* against the previous device, and *\"again\"*. It expires with the context TTL and refuses to fire when there is nothing to refer back to. Deliberately narrow — anything carrying its own verb is parsed on its own merits, because guessing there is how a voice assistant does something nobody asked for."
+      "version": "1.19.4",
+      "codename": "Phase 1 — Ecosystem",
+      "date": "2026-12-03",
+      "headline": "AURA gains edges it can actually touch: a confined workspace it may read and write, a confined browser, and a device ecosystem that runs to speakers, TVs, cars and sensors. The chat page is a whole window. Every one of those edges reports what it really did — nothing here claims a success it did not observe.",
+      "changes": [
+        {
+          "kind": "feature",
+          "text": "**A workspace AURA is allowed to act inside.** `server/workspace.py` gives one directory per workspace, and every path a caller supplies is resolved *first* (`..`, symlinks, Windows separators, NUL bytes) and then compared with `os.path.commonpath` against the root — never `startswith`, because `/w-evil` starts with `/w`. Nine escape vectors and a symlink pointing outside are refused."
+        },
+        {
+          "kind": "feature",
+          "text": "**VM workspaces are a slot, not a promise.** `providers()` probes VirtualBox, VMware, Hyper-V, QEMU and libvirt and reports each with an honest `available` flag. Where none exists, creating a VM workspace answers \"no hypervisor found — use the sandbox\" and leaves no directory behind. **This sandbox has none of them, so the VM path is unexercised here** — stated rather than glossed."
+        },
+        {
+          "kind": "feature",
+          "text": "**A confined browser with two modes, because they fail differently.** *Render* frames the page with `sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\"` — `allow-same-origin` is stripped even when a caller passes it in, so the frame is opaque and cannot reach this page. *Text* reads server-side for sites that send `X-Frame-Options`. The allowlist starts empty and denies everything; redirects are re-checked at every hop; loopback, RFC1918 and `169.254.169.254` are refused unless private access is deliberately switched on."
+        },
+        {
+          "kind": "feature",
+          "text": "**`/device` grew into an ecosystem.** `server/ecosystem.py` knows ten kinds — phone, desktop, tablet, speaker, car, tv, watch, sensor, hub, other — each with its own capability ceiling and glyph. Members register with a driver: `http` really POSTs `{command, params, from, at}` to the device, `companion` delegates to the existing device queue, and `manual` is honest that nothing will be sent. Verified against a live socket: the device received the command and its reply came back."
+        },
+        {
+          "kind": "feature",
+          "text": "**Group dispatch counts what happened.** Sending to \"all speakers\" reports `sent` and `failed` separately with a per-member result list, so two working speakers and one unplugged one reads as 2/1 rather than a green tick."
+        },
+        {
+          "kind": "feature",
+          "text": "**A chat page of its own** (`/chat`) — full window, no avatar, no side panel, its own styles, model picker and four suggestion cards. Deliberately does not import `main.js`, so it cannot inherit the shell's state. Markdown is escaped *before* formatting and then tag-allowlisted: `<script>`, `<img onerror>`, `<svg onload>`, `<iframe>` and `javascript:` links never survive, including inside bold, code, fences, tables and blockquotes."
+        },
+        {
+          "kind": "fix",
+          "text": "**The safety toggle was dead, and had been all along.** `trustedAutonomous` was read by `task-agent.js` but never defined in `config.js`, so `?? true` always won and per-step confirmation never ran once. It is now a real, defined setting — default still `true`, so behaviour is unchanged, but it can finally be turned off. `_verifyAction` also stopped stamping `[VERIFIED]` on actions it had not checked."
+        },
+        {
+          "kind": "fix",
+          "text": "**Two API-blocking bugs found by actually calling the routes.** The new endpoints were first placed in `do_GET` while the whole UI talks to them with a POSTing `dbFetch`, so every route 404'd while the pages themselves loaded perfectly — the kind of failure a screenshot cannot show. They were then briefly placed after an unconditional `return`. Both fixed: all three now answer 401 without a token and 200 with one."
+        },
+        {
+          "kind": "fix",
+          "text": "**`register()` accepted a kind it did not have.** An unknown kind was silently downgraded to `other`, so a typo produced a member that looked fine and behaved as nothing; it is now refused with the list of known kinds. A duplicate id likewise used to silently overwrite the existing device and is now refused unless `update:true` is passed. Overlong names are refused rather than truncated."
+        },
+        {
+          "kind": "fix",
+          "text": "**A hand-edited or older member record could take the whole page down.** `list_members()`, `broadcasts()` and `dispatch()` indexed `kind`/`driver` directly, so one record missing a field raised `KeyError` out of the request handler. Every lookup is now `.get()` with an honest fallback label."
+        },
+        {
+          "kind": "fix",
+          "text": "**A device that answers an error now gets to explain itself.** A failing HTTP member used to report only `Device replied 500.`; the body is read and shown, because \"device busy\" is the useful half of that message."
+        },
+        {
+          "kind": "fix",
+          "text": "**`/phone` is no longer phone-only.** The platform table ran android/ios/windows/macos/linux; it now covers TVs, speakers, cars, watches, sensors and hubs, and the server ceiling is enforced: a Sonos asked for `open_url` comes back with `device_status` only. An unknown platform is now *refused* instead of quietly pairing as a Windows desktop."
+        },
+        {
+          "kind": "fix",
+          "text": "**Groq's whole model catalogue had been retired.** Every ID the provider shipped was shut down (llama-4-scout on 2026-07-17, llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-08-16), so every request 404'd and the failover simply walked past it. The catalogue is now GPT-OSS 120B / 20B plus Qwen 3.8 27B, and the vision default is one of those rather than a text-only model that would silently break screenshot reading."
+        },
+        {
+          "kind": "fix",
+          "text": "**A failover regression that made the patient retry unreachable.** The same-key sibling expansion inserted models *before* the \"nothing left to try, so wait once on quota\" check ran, which made that branch dead code. The check now runs first and asks the right question: are there any usable tiers after this one."
+        },
+        {
+          "kind": "test",
+          "text": "**251 new assertions across five suites, all in the battery:** `test-workspace.py` (86), `test-browser-confined.py` (48), `test-ecosystem.py` (86), `test-device-kinds.py` (31 — pins the served platform table against the client one so they cannot drift), and `test-chat-page.mjs` (55). Each was mutation-tested: removing the sandbox suffix gate, the `allow-same-origin` strip, the capability trim, the manual-driver refusal or the kind check each makes its suite fail."
+        },
+        {
+          "kind": "note",
+          "text": "**Battery: 4306 PASS / 28 fail, and every one of the 28 needs Playwright or `tkinter`** — neither is installed in this sandbox (`playwright install` cannot fetch a browser here, and there is no `DISPLAY`). No non-environmental failures remain. Two of the fixes above were found *by* that run: the failover retry regression and the retired Groq catalogue."
+        },
+        {
+          "kind": "note",
+          "text": "**Not verified here, stated plainly:** a real browser (no pixels were checked — the chat page is proven by 55 assertions on its renderer, not by looking at it), VM workspaces (no hypervisor exists), a real device on a real network (the HTTP driver was proven against a local socket), and Windows behaviour."
+        }
+      ]
     },
     {
-     "kind": "fix",
-     "text": "**\"Turn it off\" toggled, and said so twice turned the device back ON.** A voice command that does the opposite of what it says is the kind of thing that must not ship. Off now means off, and *\"shut it off\"*, *\"stop that\"* and *\"cancel that\"* all resolve the same way. A second bug in the same feature: *\"again\"* was checked after the pronoun guard, so the one follow-up that carries no pronoun could never fire."
+      "version": "1.19.3",
+      "codename": "Phase 1 — The Avatar That Never Drew",
+      "date": "2026-12-03",
+      "headline": "The anime avatar never rendered a single frame: it crashed on the first material write after building its geometry. Fixed, with a test that fails if it ever happens again. Plus a full sitemap audit and a DEV entry in the dock.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "**The anime avatar crashed before it ever drew.** `_buildAnimeHead()` replaced the legacy wire cage with a bare Object3D \"so callers keep working without a null check\" — but applyOutfit() and the per-frame pose both write `headWire.material.color` and `.material.opacity`. So init() threw on its first material pass, the scene was never added to the render loop, and the canvas stayed blank. Selecting the anime style therefore looked exactly like the avatar had been deleted. It is now an invisible Mesh with a real material, and both call sites are null-safe."
+        },
+        {
+          "kind": "note",
+          "text": "**The legacy body was never actually gone** — it just could not be reached, because the default style was anime and anime crashed. Switching Settings → Avatar → Style to legacy would have brought it back. Worth saying plainly: nothing was deleted, and the fix is three lines."
+        },
+        {
+          "kind": "fix",
+          "text": "**KEYS & SPEND was dead.** `js/main.js` imported `../ui/keys-spend.js`, which resolves to `/aura/ui/` — a directory that does not exist. The pane rendered only its own catch-block error. Now `./ui/keys-spend.js`, which is where the file actually lives."
+        },
+        {
+          "kind": "fix",
+          "text": "**/live returned 404.** The page is called AURA Live and is served at /screen; the natural URL was never aliased. Both work now."
+        },
+        {
+          "kind": "feature",
+          "text": "**DEV is in the left dock**, on request — the one page in a column of panels, marked with a divider and styled as a link. Every other dock entry still switches a panel."
+        },
+        {
+          "kind": "test",
+          "text": "`test-import-integrity.mjs` resolves all 284 relative imports across 108 files against their own directory, checks nothing escapes the served root, and validates every asset reference in all 11 HTML pages. This is the class of bug that boots fine, tests fine, and dies only when you click the one button. `test-avatar-styles.mjs` drives the real AvatarBody through init(), 90 frames and every style control for BOTH styles, with a stub renderer standing in for WebGL."
+        }
+      ]
     },
     {
-     "kind": "feature",
-     "text": "**The console shows what you can say next.** Follow-up chips are generated from the parse that just happened — *make it longer*, *make that 2 minutes*, *turn off the fan* — so the context the server is holding is visible rather than a hidden trick. Chips appear only where the server can actually honour them, and they submit through the same path as speech."
+      "version": "1.19.2",
+      "codename": "Phase 1 — Voice First, Chat Second",
+      "date": "2026-12-03",
+      "headline": "NOVA is a voice assistant, so the conversation panel now behaves like one: **temporary by default**, with settings that sit in a rail on the right where all twelve are visible at once.",
+      "changes": [
+        {
+          "kind": "feature",
+          "text": "**Temporary chats are ON by default.** The running conversation lives in RAM for the session and is never written to the database — no chat list filling up with \"hello\" and \"what do you see right now?\" sixteen times. The whole multi-chat workflow is still there underneath; one switch brings it back."
+        },
+        {
+          "kind": "feature",
+          "text": "**Memory still works from a temporary chat.** shouldRemember() existed but was never called by anything, so the auto-memory this was supposed to provide did not actually exist. It is now wired into the turn pipeline: say \"my name is…\" or \"I prefer 24-hour time\" and that fact is saved, while the transcript around it is not. Turn the second switch off and nothing is captured."
+        },
+        {
+          "kind": "feature",
+          "text": "**A banner that answers \"is this being saved?\"** One quiet line under the panel header, with a SAVE CHATS button on it. The chat picker and delete button hide in temporary mode, because offering them would imply a chat is being kept that is not."
+        },
+        {
+          "kind": "fix",
+          "text": "**The settings sections moved to a rail on the right.** Twelve labels in a horizontal strip meant scrolling sideways to find KEYS & SPEND, and the strip could be crushed to a sliver by a long pane. All twelve are now visible at once in a 148px column, and the modal is wider (860px) so the rail does not eat the form. Below 560px it folds back to a horizontal strip."
+        },
+        {
+          "kind": "fix",
+          "text": "**The opening greeting is spoken, not written, in temporary mode.** A written \"Good evening, Commander\" sitting in the panel is what made it read like a chat log you were meant to scroll back through. The panel now stays empty until you actually say something."
+        },
+        {
+          "kind": "fix",
+          "text": "**Two CSS bugs found and fixed while wiring this up.** The .switch span rule matched EVERY span in a label, so a two-line switch label was squashed into a 30x16 box (now scoped to input + span). And .modal-body desktop placement overrode the narrow-screen rule because it came later in the file."
+        },
+        {
+          "kind": "note",
+          "text": "Leaving temporary mode starts a fresh persisted chat rather than retroactively saving the transcript that was promised to be throwaway. The chat you were in before the switch is untouched and stays in the picker."
+        },
+        {
+          "kind": "test",
+          "text": "tests/test-temporary-chat.mjs (26) and tests/test-temp-chat-ui.mjs (39). The first caught a real leak: _touchIndex() mutated the in-RAM chat index during temporary mode, and the next legitimate save flushed that entry to storage — a throwaway chat would have silently reappeared."
+        }
+      ]
     },
     {
-     "kind": "test",
-     "text": "**Assertions: 331 → 383, and every new one mutation-checked.** Six deliberate bugs were injected into the follow-up logic and six into `fit()`; all twelve now fail cleanly. Two originally escaped only by *crashing* the suite with an `IndexError` rather than failing an assertion — which is not the same as being caught — so the tests now index defensively and a missing action fails loudly."
+      "version": "1.19.1",
+      "codename": "Phase 1 — One Key, Many Models",
+      "date": "2026-12-03",
+      "headline": "A free-tier key is enough again. When a model is retired or congested, NOVA now walks the **other models on that same key** instead of declaring every backend dead.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "**The failover chain only ever contained one model per provider.** On a 429 or a 404 it jumped to the *next provider* — useless if you hold a single free key, which is why `/screen` reported \"All 3 backends failed\" while your Gemini key was fine. It now inserts up to 3 sibling models from the **same** key immediately after the failing one, before ever crossing providers."
+        },
+        {
+          "kind": "fix",
+          "text": "**A retired model ID is remembered, not retried.** A 404 now records the ID for 24 hours (and walks the provider's live models), instead of writing an *overload* penalty — that mismatch is why a dead name kept resurfacing as \"quota hit\"."
+        },
+        {
+          "kind": "fix",
+          "text": "**`429` was classified twice.** `OVERLOAD_RX` matched it before `QUOTA_RX` could, so a rate limit silently lost its wait-and-retry path. The two are now mutually exclusive."
+        },
+        {
+          "kind": "fix",
+          "text": "**Stale shipped model IDs.** `anthropic/claude-3.5-sonnet` (delisted on OpenRouter) and `meta-llama/llama-4-scout-17b-16e-instruct` (retired on Groq) are replaced with `anthropic/claude-sonnet-4` and `meta-llama/llama-3.3-70b-versatile`; the OpenRouter catalogue is refreshed."
+        },
+        {
+          "kind": "fix",
+          "text": "**\"Wait a minute\" is no longer printed for a dead ID.** When any failure in the report is a 404, the task agent explains that a configured model name no longer exists and that NOVA skipped it for a day, keeping the completed-step count."
+        },
+        {
+          "kind": "note",
+          "text": "`runChain` gained the `cfg` parameter it always needed (mock configs were silently ignored), and `recordPenalty` is now threaded through it — a 404 penalty had been landing in live config during tests."
+        },
+        {
+          "kind": "test",
+          "text": "New `tests/test-failover-models.mjs` — 26 assertions over same-key sibling walking, dead-ID memory and expiry, quota-vs-overload classification, cross-provider fallback, catalogue staleness and the conditional advice text."
+        }
+      ]
     },
     {
-     "kind": "feature",
-     "text": "**Scene kinds are real.** `kind` was normalised, stored, validated and then ignored by both renderers, so a *stat* slide, a *quote* slide and a plain *shot* came out identical. A statistic now puts its figure at the largest type on the card with a rule beneath it; a quote is italic, with an opening mark and an attribution; a title card is centred over a rule. The browser renderer and the SVG renderer implement the same four layouts, because the preview, the recorded frames and the exported still must show the same picture — and a test asserts they agree."
+      "version": "1.19.0",
+      "codename": "Phase 1 — Dock Discipline",
+      "date": "2026-12-03",
+      "headline": "The left dock now holds only the panels you actually switch between, and the motion is honest: nothing animates properties it has no business animating.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "**The dock had ten entries; it now has seven.** OSINT, Games, Forge, 3D Models, AURA Live and the Developer Console were dumped into the same column as Chat and Vision, so a sidebar meant for flipping between panels had turned into a page launcher. The dock is now CHAT · VISION · SYSTEM · STYLE · MIC · WAKE · VOICE."
+        },
+        {
+          "kind": "feature",
+          "text": "**The six moved entries are not deleted.** They live in a header menu behind a ▦ button: same `id`s (`dock-osint`, `dock-live`, …), same `data-flag` hooks, same `data-panel` hook for the dev console. Master Controls visibility, the vision-dwell targets and every existing test keep working untouched. Only the entry points moved.)"
+        },
+        {
+          "kind": "fix",
+          "text": "**The real reason motion felt bad everywhere: 24 bare `transition` declarations.** `transition: .2s` with no property list tells the browser to animate *every* property that differs between two states. On `.dock-btn` that included `font-size` and `letter-spacing`; on `.btn` too; on `.cc-voice-orb span` it included `width`/`height`. Layout properties force a re-layout every frame, which is exactly what stutter is. All 24 now name their properties — colour, border, transform, filter — so the work stays on the compositor."
+        },
+        {
+          "kind": "fix",
+          "text": "**Panel switching cross-fades instead of hard-cutting.** The old rule tore the outgoing panel out of the layout in the same frame the incoming one started a 0.3s slide — one empty frame and no exit. There is now a real `panelOut` for the outgoing panel and a 0.18s `panelIn` for the incoming one, both on `translate3d`/`scale` so neither reflows. Total swap is under 300ms."
+        },
+        {
+          "kind": "test",
+          "text": "**`tests/test-dock-layout.mjs` (19 assertions).** Pins the dock to exactly those seven panels, proves no page link can creep back in, confirms all six moved entries kept their ids/flags/hrefs, and fails the build on any bare `transition: <duration>` reappearing anywhere in `aura.css`. Wired into `run-all.sh`."
+        }
+      ]
     },
     {
-     "kind": "fix",
-     "text": "**A typographic collision found by arithmetic, not by eye.** The first stat layout put its accent rule at `figure_baseline + 14px`; for a 367px figure that is inside the descenders of \"87%\". There is no font renderer in this environment, so the bug was caught by computing the ascent/descent box rather than by squinting at a PNG. The rule now sits at `baseline + 0.24*size + 10` and the label starts below it, pinned by assertions in both the Python and the canvas suites."
+      "version": "1.18.2",
+      "codename": "Phase 1 — Sitemap Motion",
+      "date": "2026-12-03",
+      "headline": "The SITEMAP popup now grows out of its button and fades back into it, instead of snapping on and off.",
+      "changes": [
+        {
+          "kind": "feature",
+          "text": "**The SITEMAP popup springs out of the button.** `display:none` cannot animate, so the modal is hidden with `visibility`/`opacity` instead and the panel's transform origin is aimed at the button's real centre (`--sm-ox`/`--sm-oy`, recomputed on open and on resize). It grows downward from the button, expanding from `scale(.06)` with a spring easing, and the contents stagger in underneath."
+        },
+        {
+          "kind": "feature",
+          "text": "**It fades back into the button on close.** Closing is faster than opening (as it should be) and collapses toward the button rather than jumping to centre-screen. Every exit path goes through the same `smClose()` — the ✕ button, a backdrop click, and Escape — so none of them can snap."
+        },
+        {
+          "kind": "fix",
+          "text": "**The SITEMAP button is now a toggle.** It previously only ever opened; clicking it again did nothing. It now closes the popup if it is already open."
+        },
+        {
+          "kind": "test",
+          "text": "**`tests/test-sitemap-animation.mjs` (17 assertions).** Extracts the page's inline module, drives it with a DOM stub and pins down the whole state machine: open, toggle, ✕, backdrop, Escape, non-Escape keys being ignored, `aria-hidden` bookkeeping, the close class being cleared, a clean re-open, and the origin being button-relative rather than screen-centred. Added to `run-all.sh`."
+        },
+        {
+          "kind": "fix",
+          "text": "**Reduced-motion is respected.** `prefers-reduced-motion: reduce` collapses every transition to ~0s and drops the stagger, matching the convention already used in `css/aura.css` and `css/live.css`. The popup also carries `aria-hidden` so the hidden panel stays out of the tab order and out of screen readers, exactly as `display:none` did."
+        }
+      ]
     },
     {
-     "kind": "fix",
-     "text": "**The voice console no longer listens to itself.** It drove its own `SpeechRecognition`, bypassing the half-duplex machinery in `js/voice/speech.js`, so it would transcribe NOVA's own confirmation prompts and parse them as commands — indistinguishable, to the user, from the assistant acting on its own. It now uses `SpeechInput`/`SpeechOutput`: the mic is muted *synchronously* before recognition is aborted (Chrome still fires buffered results after `stop()`), the 900ms acoustic tail is waited out, and suppressed utterances are logged rather than hidden so the guard is visible."
+      "version": "1.18.1",
+      "codename": "Phase 1 — Dev Page Repaired",
+      "date": "2026-12-03",
+      "headline": "The `/dev` page came back to life, and the test gate that should have caught it was taught to parse scripts the way a browser does.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "**`/dev` was completely dead.** Its release notes, task timeline and SITEMAP button all did nothing, because the page's single `<script>` was a *classic* script with a `dbFetch` `import` inside its body. A browser rejects that with `Cannot use import statement outside a module` and abandons the whole block, so none of the handlers were ever registered."
+        },
+        {
+          "kind": "fix",
+          "text": "**Fixed by making the block a real module** — `<script>` → `<script type=\"module\">` with the import hoisted to the top. Verified with `node --check`, a DOM stub (both sitemap listeners register, the modal toggles open), and a live token round-trip to `/api/db/memory/episodes` returning 200."
+        },
+        {
+          "kind": "test",
+          "text": "**`test-module-parse.mjs` now distinguishes module scripts from classic ones.** It parsed every inline block as ESM, which is exactly why the bug shipped: an `import` in a classic script is legal ESM but fatal in a browser. Classic blocks are now checked with `vm.Script`, module blocks with `SourceTextModule`. Reintroducing the bug makes the gate fail; restoring the fix makes it pass. 129/129."
+        }
+      ]
     },
     {
-     "kind": "feature",
-     "text": "**Voice replies are spoken, so the loop closes without the screen.** Every parse is read back through `SpeechOutput` — *\"Turning the lights off.\"* — and going through that path is exactly what arms the echo guard. Saying and hearing are the same change."
-    },
-    {
-     "kind": "feature",
-     "text": "**Video Studio (`/studio`).** `server/video.py` keeps a real project library under `AURA_VIDEO_ROOT` (default `~/.aura/video`): five looks, five transitions, five aspect ratios, up to 60 shots and 900 seconds. `storyboard()` derives the start/end of every shot, the running time, the word count and the spoken length at 150 wpm, and reports `overruns` when the narration cannot fit the time allocated — plus a per-shot `overrun` flag, because \"four seconds too long\" is useless if you cannot see which shot to lengthen."
-    },
-    {
-     "kind": "feature",
-     "text": "**A real recording path, in the browser.** `js/studio.js` draws every frame through one function that both the preview and the recorder share, so what is recorded is what was previewed. It captures the canvas with `captureStream(30)` and encodes with `MediaRecorder`, trying vp9→vp8→webm→avc1→mp4. The timing loop is wall-clock driven; verified against a simulated 30 Hz clock at 152 frames for a 5.07 s board — sub-frame drift on every shot."
-    },
-    {
-     "kind": "security",
-     "text": "**What the Studio refuses to claim.** No `ffmpeg` on this machine, so `renderers()` reports it unavailable with the reason and `render(..., 'ffmpeg')` refuses rather than returning a path to a file that was never written. A recorder that produces zero bytes says so instead of offering an empty download. The soundtrack is labelled silence in the output, not passed off as music. `scene_svg` returns an empty string for a bad index instead of raising — a route handler that raises sends an HTML traceback where the UI expects JSON."
-    },
-    {
-     "kind": "feature",
-     "text": "**Voice console (`/voice`).** `server/voice_routines.py` parses an utterance into ordered actions it does **not** execute: the caller decides. Seventeen intents with typed requirements (a *device* requirement names a value, a *slot* requirement names a key — conflating them had made every light command match nothing), compound clauses, and a confirmation dialogue for unlocking and shutting down. Risky actions are held with their own timestamp and expire on their own clock, so a stray \"yes\" ten minutes later cannot open a door."
-    },
-    {
-     "kind": "feature",
-     "text": "**Teach a phrase, and fail early if it cannot be understood.** Routines are parsed at *definition* time, so a routine that cannot be understood is rejected when it is created rather than at 7am when it is spoken. The refusal names the exact clause that failed: *\"Could not understand 'flurble the wumpus'.\"*"
-    },
-    {
-     "kind": "feature",
-     "text": "**Speech goes both ways in the interface.** \"Make a 30 second video about rain\" reaches the studio with the duration and topic already parsed, by voice or by keyboard. Spoken board editing works too — add a shot, preview, stop, \"that's a wrap\" — and \"play that video\" and \"start a video call\" are deliberately claimed by neither interpreter, because a router that over-claims is worse than one that misses."
-    },
-    {
-     "kind": "fix",
-     "text": "**A routing collision that would have sent every request to the wrong place.** The ecosystem block had no `startswith` guard and sat after its siblings, so it swallowed `/api/video/*` and the new voice routes and answered *\"Unknown ecosystem route 'mary'\"* — `path[14:]` of `/api/video/summary`. The voice routes were also moved from `/api/voice` (which already belongs to the wake service) to `/api/vcmd`, rather than shadowing it."
-    },
-    {
-     "kind": "fix",
-     "text": "**A 20-second hang on every new API call.** The video and voice blocks re-read the request body after the outer guard had already consumed it; `rfile` is a socket, so the second read blocked until the client gave up. Removed, with the reason left in a comment so it is not reintroduced."
-    },
-    {
-     "kind": "fix",
-     "text": "**Plural durations never parsed.** `second\\b` cannot match \"seconds\" — the word boundary falls between \"d\" and \"s\" only at a word end. Every \"30 seconds\" was silently dropped. Fixed in both the router and the voice interpreter, and pinned by a test that asserts the classes that were broken."
-    },
-    {
-     "kind": "fix",
-     "text": "**`start recording` parsed as nothing at all.** `start_recording` required a screen/display hint, so a bare \"start recording\" lost to `make_video`'s `record` verb. It now uses a negative hint instead — the absence of anything film-like — so \"record\" means the camera and \"record a clip about the ocean\" still means a board."
-    },
-    {
-     "kind": "test",
-     "text": "**Three new suites, 282 assertions, and every one of them mutation-checked.** `test-video` (84), `test-voice-routines` (111), `test-intent-video` (53), `test-voice-video` (43). Seven deliberate bugs were injected into `video.py` and six into `voice_routines.py` to confirm the suites fail on them; the one that did not fail was verified to be behaviourally equivalent, not a gap."
-    },
-    {
-     "kind": "note",
-     "text": "**Reachable from the dock.** STUDIO and VOICE join CHAT, ECO and DEV as pages rather than panels — the recorder needs a whole canvas, and the voice console is a diagnostic surface. The dock-layout test pins the page list exactly, so adding one is deliberately a two-file change rather than a quiet creep."
+      "version": "1.18.0",
+      "codename": "Phase 1 — Checkpoint",
+      "date": "2026-12-03",
+      "headline": "Phase 1 begins at a working checkpoint: the stabilization fixes from the public fork, verified against OSINT and the phone flow, with Phase 0 archived intact.",
+      "changes": [
+        {
+          "kind": "fix",
+          "text": "**`/api/health` no longer crashes.** It read `devices.PAIRED`, an attribute that has never existed, so it answered an empty 500. It now uses `devices.status()['count']` and reports every subsystem. This was broken on every branch including the old `main`."
+        },
+        {
+          "kind": "fix",
+          "text": "**Conversation history returns the newest messages.** `get_messages()` took the OLDEST `limit` rows, so any conversation longer than the limit showed stale history and hid the latest turns. Both the per-session and global queries now take the newest window (with `rowid` as a tie-break) and return it in order. Proven backwards: the old code fails the new regression test, the new code passes it."
+        },
+        {
+          "kind": "security",
+          "text": "**`/api/db/*` is no longer open on the LAN.** Every persistence route — including `/api/db/vault` and `vault/reveal` — answered any client with no credential at all. All GET/POST/DELETE routes now require the host token, and `/api/db/token` only issues it to loopback callers with a loopback `Host` header."
+        },
+        {
+          "kind": "security",
+          "text": "**Tokens are loopback-only and constant-time compared.** `/api/token` no longer hands the desktop-control token to a LAN client, and a `Host: attacker.example` request through DNS rebinding gets 403. Header comparison uses `compare_digest`."
+        },
+        {
+          "kind": "security",
+          "text": "**Voice events have their own credential.** `/api/voice/wake` accepted anonymous POSTs, so any LAN client could synthesise a wake event that triggers commands. Wake and event polling now require a separate per-launch voice token from `/api/voice/token` (loopback only); the host token is explicitly *not* accepted. The Python wake service and the browser wake engine both fetch it and recover from a rotation after a server restart."
+        },
+        {
+          "kind": "security",
+          "text": "**The wake queue is bounded (64) and drops honestly.** It was unbounded, so an authenticated flood could grow memory without limit; a full queue now answers `503 queue_full` instead of blocking the request thread. A non-numeric `score` is a `400` rather than a dropped connection, and a non-object payload is rejected."
+        },
+        {
+          "kind": "feature",
+          "text": "**Phase 0 archive (`/phase0`, also `/archive`).** A standalone document page — its own visual language, deliberately not the AURA theme — telling the story of how AURA became NOVA from the real release log: 38 releases, 181 changes, 2026-08-07 → 2026-12-03. The complete Phase 0 log is frozen here; Phase 1 starts its own release log."
+        },
+        {
+          "kind": "note",
+          "text": "**Tests: +48 assertions, 3 suites wired into the battery.** New `test-host-voice-security.py` (34/34, boots a real server against a temporary database) covers token loopback/Host rules, DB auth on GET/POST/DELETE, voice token separation, and `/api/health`. New `test-history-order.py` (14/14) pins the newest-window rule plus pin/edit/delete persistence. `test-master-matrix.py` is now in `run-all.sh` (16/16 after correcting two assertions that referenced state names which never existed)."
+        },
+        {
+          "kind": "note",
+          "text": "**Untouched on purpose:** OSINT, Game Studio/Forge, 3D Models, docgen, the capability registry, Master Controls flags and the Android pairing flow. The phone path still pairs, heartbeats and polls from a LAN address while `/api/token` correctly refuses it. MemoryManager-to-SQLite sync for pins/edits is *not* included — that is a feature change, not a stabilization fix."
+        },
+        {
+          "kind": "note",
+          "text": "**Not verified here:** Windows-specific behaviour, real microphone/wake hardware, a real browser (Playwright browsers cannot be downloaded in this sandbox), live OSINT sources (egress is restricted), and phone behaviour on an actual handset. `--allow-lan` still exposes other read-only JSON endpoints; only tokens, the database and voice are gated."
+        }
+      ]
     }
-   ]
-  },
-  {
-   "version": "1.19.4",
-   "codename": "Phase 1 — Ecosystem",
-   "date": "2026-12-03",
-   "headline": "AURA gains edges it can actually touch: a confined workspace it may read and write, a confined browser, and a device ecosystem that runs to speakers, TVs, cars and sensors. The chat page is a whole window. Every one of those edges reports what it really did — nothing here claims a success it did not observe.",
-   "changes": [
-    {
-     "kind": "feature",
-     "text": "**A workspace AURA is allowed to act inside.** `server/workspace.py` gives one directory per workspace, and every path a caller supplies is resolved *first* (`..`, symlinks, Windows separators, NUL bytes) and then compared with `os.path.commonpath` against the root — never `startswith`, because `/w-evil` starts with `/w`. Nine escape vectors and a symlink pointing outside are refused."
-    },
-    {
-     "kind": "feature",
-     "text": "**VM workspaces are a slot, not a promise.** `providers()` probes VirtualBox, VMware, Hyper-V, QEMU and libvirt and reports each with an honest `available` flag. Where none exists, creating a VM workspace answers \"no hypervisor found — use the sandbox\" and leaves no directory behind. **This sandbox has none of them, so the VM path is unexercised here** — stated rather than glossed."
-    },
-    {
-     "kind": "feature",
-     "text": "**A confined browser with two modes, because they fail differently.** *Render* frames the page with `sandbox=\"allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox\"` — `allow-same-origin` is stripped even when a caller passes it in, so the frame is opaque and cannot reach this page. *Text* reads server-side for sites that send `X-Frame-Options`. The allowlist starts empty and denies everything; redirects are re-checked at every hop; loopback, RFC1918 and `169.254.169.254` are refused unless private access is deliberately switched on."
-    },
-    {
-     "kind": "feature",
-     "text": "**`/device` grew into an ecosystem.** `server/ecosystem.py` knows ten kinds — phone, desktop, tablet, speaker, car, tv, watch, sensor, hub, other — each with its own capability ceiling and glyph. Members register with a driver: `http` really POSTs `{command, params, from, at}` to the device, `companion` delegates to the existing device queue, and `manual` is honest that nothing will be sent. Verified against a live socket: the device received the command and its reply came back."
-    },
-    {
-     "kind": "feature",
-     "text": "**Group dispatch counts what happened.** Sending to \"all speakers\" reports `sent` and `failed` separately with a per-member result list, so two working speakers and one unplugged one reads as 2/1 rather than a green tick."
-    },
-    {
-     "kind": "feature",
-     "text": "**A chat page of its own** (`/chat`) — full window, no avatar, no side panel, its own styles, model picker and four suggestion cards. Deliberately does not import `main.js`, so it cannot inherit the shell's state. Markdown is escaped *before* formatting and then tag-allowlisted: `<script>`, `<img onerror>`, `<svg onload>`, `<iframe>` and `javascript:` links never survive, including inside bold, code, fences, tables and blockquotes."
-    },
-    {
-     "kind": "fix",
-     "text": "**The safety toggle was dead, and had been all along.** `trustedAutonomous` was read by `task-agent.js` but never defined in `config.js`, so `?? true` always won and per-step confirmation never ran once. It is now a real, defined setting — default still `true`, so behaviour is unchanged, but it can finally be turned off. `_verifyAction` also stopped stamping `[VERIFIED]` on actions it had not checked."
-    },
-    {
-     "kind": "fix",
-     "text": "**Two API-blocking bugs found by actually calling the routes.** The new endpoints were first placed in `do_GET` while the whole UI talks to them with a POSTing `dbFetch`, so every route 404'd while the pages themselves loaded perfectly — the kind of failure a screenshot cannot show. They were then briefly placed after an unconditional `return`. Both fixed: all three now answer 401 without a token and 200 with one."
-    },
-    {
-     "kind": "fix",
-     "text": "**`register()` accepted a kind it did not have.** An unknown kind was silently downgraded to `other`, so a typo produced a member that looked fine and behaved as nothing; it is now refused with the list of known kinds. A duplicate id likewise used to silently overwrite the existing device and is now refused unless `update:true` is passed. Overlong names are refused rather than truncated."
-    },
-    {
-     "kind": "fix",
-     "text": "**A hand-edited or older member record could take the whole page down.** `list_members()`, `broadcasts()` and `dispatch()` indexed `kind`/`driver` directly, so one record missing a field raised `KeyError` out of the request handler. Every lookup is now `.get()` with an honest fallback label."
-    },
-    {
-     "kind": "fix",
-     "text": "**A device that answers an error now gets to explain itself.** A failing HTTP member used to report only `Device replied 500.`; the body is read and shown, because \"device busy\" is the useful half of that message."
-    },
-    {
-     "kind": "fix",
-     "text": "**`/phone` is no longer phone-only.** The platform table ran android/ios/windows/macos/linux; it now covers TVs, speakers, cars, watches, sensors and hubs, and the server ceiling is enforced: a Sonos asked for `open_url` comes back with `device_status` only. An unknown platform is now *refused* instead of quietly pairing as a Windows desktop."
-    },
-    {
-     "kind": "fix",
-     "text": "**Groq's whole model catalogue had been retired.** Every ID the provider shipped was shut down (llama-4-scout on 2026-07-17, llama-3.3-70b-versatile and llama-3.1-8b-instant on 2026-08-16), so every request 404'd and the failover simply walked past it. The catalogue is now GPT-OSS 120B / 20B plus Qwen 3.8 27B, and the vision default is one of those rather than a text-only model that would silently break screenshot reading."
-    },
-    {
-     "kind": "fix",
-     "text": "**A failover regression that made the patient retry unreachable.** The same-key sibling expansion inserted models *before* the \"nothing left to try, so wait once on quota\" check ran, which made that branch dead code. The check now runs first and asks the right question: are there any usable tiers after this one."
-    },
-    {
-     "kind": "test",
-     "text": "**251 new assertions across five suites, all in the battery:** `test-workspace.py` (86), `test-browser-confined.py` (48), `test-ecosystem.py` (86), `test-device-kinds.py` (31 — pins the served platform table against the client one so they cannot drift), and `test-chat-page.mjs` (55). Each was mutation-tested: removing the sandbox suffix gate, the `allow-same-origin` strip, the capability trim, the manual-driver refusal or the kind check each makes its suite fail."
-    },
-    {
-     "kind": "note",
-     "text": "**Battery: 4306 PASS / 28 fail, and every one of the 28 needs Playwright or `tkinter`** — neither is installed in this sandbox (`playwright install` cannot fetch a browser here, and there is no `DISPLAY`). No non-environmental failures remain. Two of the fixes above were found *by* that run: the failover retry regression and the retired Groq catalogue."
-    },
-    {
-     "kind": "note",
-     "text": "**Not verified here, stated plainly:** a real browser (no pixels were checked — the chat page is proven by 55 assertions on its renderer, not by looking at it), VM workspaces (no hypervisor exists), a real device on a real network (the HTTP driver was proven against a local socket), and Windows behaviour."
-    }
-   ]
-  },
-  {
-   "version": "1.19.3",
-   "codename": "Phase 1 — The Avatar That Never Drew",
-   "date": "2026-12-03",
-   "headline": "The anime avatar never rendered a single frame: it crashed on the first material write after building its geometry. Fixed, with a test that fails if it ever happens again. Plus a full sitemap audit and a DEV entry in the dock.",
-   "changes": [
-    {
-     "kind": "fix",
-     "text": "**The anime avatar crashed before it ever drew.** `_buildAnimeHead()` replaced the legacy wire cage with a bare Object3D \"so callers keep working without a null check\" — but applyOutfit() and the per-frame pose both write `headWire.material.color` and `.material.opacity`. So init() threw on its first material pass, the scene was never added to the render loop, and the canvas stayed blank. Selecting the anime style therefore looked exactly like the avatar had been deleted. It is now an invisible Mesh with a real material, and both call sites are null-safe."
-    },
-    {
-     "kind": "note",
-     "text": "**The legacy body was never actually gone** — it just could not be reached, because the default style was anime and anime crashed. Switching Settings → Avatar → Style to legacy would have brought it back. Worth saying plainly: nothing was deleted, and the fix is three lines."
-    },
-    {
-     "kind": "fix",
-     "text": "**KEYS & SPEND was dead.** `js/main.js` imported `../ui/keys-spend.js`, which resolves to `/aura/ui/` — a directory that does not exist. The pane rendered only its own catch-block error. Now `./ui/keys-spend.js`, which is where the file actually lives."
-    },
-    {
-     "kind": "fix",
-     "text": "**/live returned 404.** The page is called AURA Live and is served at /screen; the natural URL was never aliased. Both work now."
-    },
-    {
-     "kind": "feature",
-     "text": "**DEV is in the left dock**, on request — the one page in a column of panels, marked with a divider and styled as a link. Every other dock entry still switches a panel."
-    },
-    {
-     "kind": "test",
-     "text": "`test-import-integrity.mjs` resolves all 284 relative imports across 108 files against their own directory, checks nothing escapes the served root, and validates every asset reference in all 11 HTML pages. This is the class of bug that boots fine, tests fine, and dies only when you click the one button. `test-avatar-styles.mjs` drives the real AvatarBody through init(), 90 frames and every style control for BOTH styles, with a stub renderer standing in for WebGL."
-    }
-   ]
-  },
-  {
-   "version": "1.19.2",
-   "codename": "Phase 1 — Voice First, Chat Second",
-   "date": "2026-12-03",
-   "headline": "NOVA is a voice assistant, so the conversation panel now behaves like one: **temporary by default**, with settings that sit in a rail on the right where all twelve are visible at once.",
-   "changes": [
-    {
-     "kind": "feature",
-     "text": "**Temporary chats are ON by default.** The running conversation lives in RAM for the session and is never written to the database — no chat list filling up with \"hello\" and \"what do you see right now?\" sixteen times. The whole multi-chat workflow is still there underneath; one switch brings it back."
-    },
-    {
-     "kind": "feature",
-     "text": "**Memory still works from a temporary chat.** shouldRemember() existed but was never called by anything, so the auto-memory this was supposed to provide did not actually exist. It is now wired into the turn pipeline: say \"my name is…\" or \"I prefer 24-hour time\" and that fact is saved, while the transcript around it is not. Turn the second switch off and nothing is captured."
-    },
-    {
-     "kind": "feature",
-     "text": "**A banner that answers \"is this being saved?\"** One quiet line under the panel header, with a SAVE CHATS button on it. The chat picker and delete button hide in temporary mode, because offering them would imply a chat is being kept that is not."
-    },
-    {
-     "kind": "fix",
-     "text": "**The settings sections moved to a rail on the right.** Twelve labels in a horizontal strip meant scrolling sideways to find KEYS & SPEND, and the strip could be crushed to a sliver by a long pane. All twelve are now visible at once in a 148px column, and the modal is wider (860px) so the rail does not eat the form. Below 560px it folds back to a horizontal strip."
-    },
-    {
-     "kind": "fix",
-     "text": "**The opening greeting is spoken, not written, in temporary mode.** A written \"Good evening, Commander\" sitting in the panel is what made it read like a chat log you were meant to scroll back through. The panel now stays empty until you actually say something."
-    },
-    {
-     "kind": "fix",
-     "text": "**Two CSS bugs found and fixed while wiring this up.** The .switch span rule matched EVERY span in a label, so a two-line switch label was squashed into a 30x16 box (now scoped to input + span). And .modal-body desktop placement overrode the narrow-screen rule because it came later in the file."
-    },
-    {
-     "kind": "note",
-     "text": "Leaving temporary mode starts a fresh persisted chat rather than retroactively saving the transcript that was promised to be throwaway. The chat you were in before the switch is untouched and stays in the picker."
-    },
-    {
-     "kind": "test",
-     "text": "tests/test-temporary-chat.mjs (26) and tests/test-temp-chat-ui.mjs (39). The first caught a real leak: _touchIndex() mutated the in-RAM chat index during temporary mode, and the next legitimate save flushed that entry to storage — a throwaway chat would have silently reappeared."
-    }
-   ]
-  },
-  {
-   "version": "1.19.1",
-   "codename": "Phase 1 — One Key, Many Models",
-   "date": "2026-12-03",
-   "headline": "A free-tier key is enough again. When a model is retired or congested, NOVA now walks the **other models on that same key** instead of declaring every backend dead.",
-   "changes": [
-    {
-     "kind": "fix",
-     "text": "**The failover chain only ever contained one model per provider.** On a 429 or a 404 it jumped to the *next provider* — useless if you hold a single free key, which is why `/screen` reported \"All 3 backends failed\" while your Gemini key was fine. It now inserts up to 3 sibling models from the **same** key immediately after the failing one, before ever crossing providers."
-    },
-    {
-     "kind": "fix",
-     "text": "**A retired model ID is remembered, not retried.** A 404 now records the ID for 24 hours (and walks the provider's live models), instead of writing an *overload* penalty — that mismatch is why a dead name kept resurfacing as \"quota hit\"."
-    },
-    {
-     "kind": "fix",
-     "text": "**`429` was classified twice.** `OVERLOAD_RX` matched it before `QUOTA_RX` could, so a rate limit silently lost its wait-and-retry path. The two are now mutually exclusive."
-    },
-    {
-     "kind": "fix",
-     "text": "**Stale shipped model IDs.** `anthropic/claude-3.5-sonnet` (delisted on OpenRouter) and `meta-llama/llama-4-scout-17b-16e-instruct` (retired on Groq) are replaced with `anthropic/claude-sonnet-4` and `meta-llama/llama-3.3-70b-versatile`; the OpenRouter catalogue is refreshed."
-    },
-    {
-     "kind": "fix",
-     "text": "**\"Wait a minute\" is no longer printed for a dead ID.** When any failure in the report is a 404, the task agent explains that a configured model name no longer exists and that NOVA skipped it for a day, keeping the completed-step count."
-    },
-    {
-     "kind": "note",
-     "text": "`runChain` gained the `cfg` parameter it always needed (mock configs were silently ignored), and `recordPenalty` is now threaded through it — a 404 penalty had been landing in live config during tests."
-    },
-    {
-     "kind": "test",
-     "text": "New `tests/test-failover-models.mjs` — 26 assertions over same-key sibling walking, dead-ID memory and expiry, quota-vs-overload classification, cross-provider fallback, catalogue staleness and the conditional advice text."
-    }
-   ]
-  },
-  {
-   "version": "1.19.0",
-   "codename": "Phase 1 — Dock Discipline",
-   "date": "2026-12-03",
-   "headline": "The left dock now holds only the panels you actually switch between, and the motion is honest: nothing animates properties it has no business animating.",
-   "changes": [
-    {
-     "kind": "fix",
-     "text": "**The dock had ten entries; it now has seven.** OSINT, Games, Forge, 3D Models, AURA Live and the Developer Console were dumped into the same column as Chat and Vision, so a sidebar meant for flipping between panels had turned into a page launcher. The dock is now CHAT · VISION · SYSTEM · STYLE · MIC · WAKE · VOICE."
-    },
-    {
-     "kind": "feature",
-     "text": "**The six moved entries are not deleted.** They live in a header menu behind a ▦ button: same `id`s (`dock-osint`, `dock-live`, …), same `data-flag` hooks, same `data-panel` hook for the dev console. Master Controls visibility, the vision-dwell targets and every existing test keep working untouched. Only the entry points moved.)"
-    },
-    {
-     "kind": "fix",
-     "text": "**The real reason motion felt bad everywhere: 24 bare `transition` declarations.** `transition: .2s` with no property list tells the browser to animate *every* property that differs between two states. On `.dock-btn` that included `font-size` and `letter-spacing`; on `.btn` too; on `.cc-voice-orb span` it included `width`/`height`. Layout properties force a re-layout every frame, which is exactly what stutter is. All 24 now name their properties — colour, border, transform, filter — so the work stays on the compositor."
-    },
-    {
-     "kind": "fix",
-     "text": "**Panel switching cross-fades instead of hard-cutting.** The old rule tore the outgoing panel out of the layout in the same frame the incoming one started a 0.3s slide — one empty frame and no exit. There is now a real `panelOut` for the outgoing panel and a 0.18s `panelIn` for the incoming one, both on `translate3d`/`scale` so neither reflows. Total swap is under 300ms."
-    },
-    {
-     "kind": "test",
-     "text": "**`tests/test-dock-layout.mjs` (19 assertions).** Pins the dock to exactly those seven panels, proves no page link can creep back in, confirms all six moved entries kept their ids/flags/hrefs, and fails the build on any bare `transition: <duration>` reappearing anywhere in `aura.css`. Wired into `run-all.sh`."
-    }
-   ]
-  },
-  {
-   "version": "1.18.2",
-   "codename": "Phase 1 — Sitemap Motion",
-   "date": "2026-12-03",
-   "headline": "The SITEMAP popup now grows out of its button and fades back into it, instead of snapping on and off.",
-   "changes": [
-    {
-     "kind": "feature",
-     "text": "**The SITEMAP popup springs out of the button.** `display:none` cannot animate, so the modal is hidden with `visibility`/`opacity` instead and the panel's transform origin is aimed at the button's real centre (`--sm-ox`/`--sm-oy`, recomputed on open and on resize). It grows downward from the button, expanding from `scale(.06)` with a spring easing, and the contents stagger in underneath."
-    },
-    {
-     "kind": "feature",
-     "text": "**It fades back into the button on close.** Closing is faster than opening (as it should be) and collapses toward the button rather than jumping to centre-screen. Every exit path goes through the same `smClose()` — the ✕ button, a backdrop click, and Escape — so none of them can snap."
-    },
-    {
-     "kind": "fix",
-     "text": "**The SITEMAP button is now a toggle.** It previously only ever opened; clicking it again did nothing. It now closes the popup if it is already open."
-    },
-    {
-     "kind": "test",
-     "text": "**`tests/test-sitemap-animation.mjs` (17 assertions).** Extracts the page's inline module, drives it with a DOM stub and pins down the whole state machine: open, toggle, ✕, backdrop, Escape, non-Escape keys being ignored, `aria-hidden` bookkeeping, the close class being cleared, a clean re-open, and the origin being button-relative rather than screen-centred. Added to `run-all.sh`."
-    },
-    {
-     "kind": "fix",
-     "text": "**Reduced-motion is respected.** `prefers-reduced-motion: reduce` collapses every transition to ~0s and drops the stagger, matching the convention already used in `css/aura.css` and `css/live.css`. The popup also carries `aria-hidden` so the hidden panel stays out of the tab order and out of screen readers, exactly as `display:none` did."
-    }
-   ]
-  },
-  {
-   "version": "1.18.1",
-   "codename": "Phase 1 — Dev Page Repaired",
-   "date": "2026-12-03",
-   "headline": "The `/dev` page came back to life, and the test gate that should have caught it was taught to parse scripts the way a browser does.",
-   "changes": [
-    {
-     "kind": "fix",
-     "text": "**`/dev` was completely dead.** Its release notes, task timeline and SITEMAP button all did nothing, because the page's single `<script>` was a *classic* script with a `dbFetch` `import` inside its body. A browser rejects that with `Cannot use import statement outside a module` and abandons the whole block, so none of the handlers were ever registered."
-    },
-    {
-     "kind": "fix",
-     "text": "**Fixed by making the block a real module** — `<script>` → `<script type=\"module\">` with the import hoisted to the top. Verified with `node --check`, a DOM stub (both sitemap listeners register, the modal toggles open), and a live token round-trip to `/api/db/memory/episodes` returning 200."
-    },
-    {
-     "kind": "test",
-     "text": "**`test-module-parse.mjs` now distinguishes module scripts from classic ones.** It parsed every inline block as ESM, which is exactly why the bug shipped: an `import` in a classic script is legal ESM but fatal in a browser. Classic blocks are now checked with `vm.Script`, module blocks with `SourceTextModule`. Reintroducing the bug makes the gate fail; restoring the fix makes it pass. 129/129."
-    }
-   ]
-  },
-  {
-   "version": "1.18.0",
-   "codename": "Phase 1 — Checkpoint",
-   "date": "2026-12-03",
-   "headline": "Phase 1 begins at a working checkpoint: the stabilization fixes from the public fork, verified against OSINT and the phone flow, with Phase 0 archived intact.",
-   "changes": [
-    {
-     "kind": "fix",
-     "text": "**`/api/health` no longer crashes.** It read `devices.PAIRED`, an attribute that has never existed, so it answered an empty 500. It now uses `devices.status()['count']` and reports every subsystem. This was broken on every branch including the old `main`."
-    },
-    {
-     "kind": "fix",
-     "text": "**Conversation history returns the newest messages.** `get_messages()` took the OLDEST `limit` rows, so any conversation longer than the limit showed stale history and hid the latest turns. Both the per-session and global queries now take the newest window (with `rowid` as a tie-break) and return it in order. Proven backwards: the old code fails the new regression test, the new code passes it."
-    },
-    {
-     "kind": "security",
-     "text": "**`/api/db/*` is no longer open on the LAN.** Every persistence route — including `/api/db/vault` and `vault/reveal` — answered any client with no credential at all. All GET/POST/DELETE routes now require the host token, and `/api/db/token` only issues it to loopback callers with a loopback `Host` header."
-    },
-    {
-     "kind": "security",
-     "text": "**Tokens are loopback-only and constant-time compared.** `/api/token` no longer hands the desktop-control token to a LAN client, and a `Host: attacker.example` request through DNS rebinding gets 403. Header comparison uses `compare_digest`."
-    },
-    {
-     "kind": "security",
-     "text": "**Voice events have their own credential.** `/api/voice/wake` accepted anonymous POSTs, so any LAN client could synthesise a wake event that triggers commands. Wake and event polling now require a separate per-launch voice token from `/api/voice/token` (loopback only); the host token is explicitly *not* accepted. The Python wake service and the browser wake engine both fetch it and recover from a rotation after a server restart."
-    },
-    {
-     "kind": "security",
-     "text": "**The wake queue is bounded (64) and drops honestly.** It was unbounded, so an authenticated flood could grow memory without limit; a full queue now answers `503 queue_full` instead of blocking the request thread. A non-numeric `score` is a `400` rather than a dropped connection, and a non-object payload is rejected."
-    },
-    {
-     "kind": "feature",
-     "text": "**Phase 0 archive (`/phase0`, also `/archive`).** A standalone document page — its own visual language, deliberately not the AURA theme — telling the story of how AURA became NOVA from the real release log: 38 releases, 181 changes, 2026-08-07 → 2026-12-03. The complete Phase 0 log is frozen here; Phase 1 starts its own release log."
-    },
-    {
-     "kind": "note",
-     "text": "**Tests: +48 assertions, 3 suites wired into the battery.** New `test-host-voice-security.py` (34/34, boots a real server against a temporary database) covers token loopback/Host rules, DB auth on GET/POST/DELETE, voice token separation, and `/api/health`. New `test-history-order.py` (14/14) pins the newest-window rule plus pin/edit/delete persistence. `test-master-matrix.py` is now in `run-all.sh` (16/16 after correcting two assertions that referenced state names which never existed)."
-    },
-    {
-     "kind": "note",
-     "text": "**Untouched on purpose:** OSINT, Game Studio/Forge, 3D Models, docgen, the capability registry, Master Controls flags and the Android pairing flow. The phone path still pairs, heartbeats and polls from a LAN address while `/api/token` correctly refuses it. MemoryManager-to-SQLite sync for pins/edits is *not* included — that is a feature change, not a stabilization fix."
-    },
-    {
-     "kind": "note",
-     "text": "**Not verified here:** Windows-specific behaviour, real microphone/wake hardware, a real browser (Playwright browsers cannot be downloaded in this sandbox), live OSINT sources (egress is restricted), and phone behaviour on an actual handset. `--allow-lan` still exposes other read-only JSON endpoints; only tokens, the database and voice are gated."
-    }
-   ]
-  }
- ]
+  ]
 }

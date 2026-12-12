@@ -36,10 +36,14 @@ def sec(t):
 
 sec("SITEMAP")
 pages = devtools.sitemap()
-ok("9 pages registered (incl. the Phase 0 archive)", len(pages) == 9, str(len(pages)))
+ok("14 pages registered (incl. the Phase 0 archive)", len(pages) == 14, str(len(pages)))
 paths = {p["path"] for p in pages}
-for want in ("/", "/screen", "/osint", "/games", "/models", "/db",
-             "/controls", "/phone", "/phase0"):
+for want in ("/", "/screen", "/osint", "/games", "/forge", "/models", "/db",
+             "/controls", "/phone", "/phase0",
+             # registered when the pages were added — they had routes and dock
+             # links but no sitemap entry, which is exactly the gap this file
+             # never caught because it only checked the pages it already knew.
+             "/chat", "/ecosystem", "/studio", "/voice"):
     ok("has %s" % want, want in paths)
 # /dev is deliberately absent — the sitemap lives ON /dev, so linking to
 # itself is noise. Guard it so it does not creep back.

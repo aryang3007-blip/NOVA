@@ -130,6 +130,7 @@ run test-docgen python3 tests/test-docgen.py
 run test-features python3 tests/test-features.py
 run test-terminal-cli python3 tests/test-terminal-cli.py
 run test-controls python3 tests/test-controls.py
+run test-devtools-sitemap python3 tests/test-devtools-sitemap.py
 run test-screen-browser python3 tests/test-screen-browser.py
 run test-memory-sessions python3 tests/test-memory-sessions.py
 run test-workspace python3 tests/test-workspace.py
