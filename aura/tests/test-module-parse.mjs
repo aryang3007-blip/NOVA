@@ -9,7 +9,7 @@
  *
  * Run: node --experimental-vm-modules tests/test-module-parse.mjs
  */
-import { SourceTextModule } from 'node:vm';
+import { Script, SourceTextModule } from 'node:vm';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -49,24 +49,35 @@ for (const f of files) {
 ok(`${files.length} modules parsed`, pass === files.length, `${pass}/${files.length}`);
 
 section('Inline <script> blocks in the pages parse too');
+// Parse each block the way a BROWSER will: a `type="module"` block is ESM, a
+// classic block is a Script. Parsing everything as ESM hid a real bug — an
+// `import` inside a classic <script> is a fatal syntax error in the browser
+// but parses happily as a module, which is exactly how dev.html shipped a
+// dead /dev page.
 for (const page of ['index.html', 'dev.html', 'live.html', 'phone.html',
                     'db.html', 'controls.html',
                     'osint.html',
                     'games.html',
-                    'models.html']) {
+                    'models.html',
+                    'phase0.html']) {
   const p = path.join(root, page);
-  if (!statSync(p).isFile?.() && !require) { /* keep simple */ }
   try {
     const html = readFileSync(p, 'utf8');
-    const blocks = [...html.matchAll(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi)]
-      .map(m => m[1]).filter(s => s.trim());
+    const blocks = [...html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/gi)]
+      .map(m => ({ isModule: /type\s*=\s*["']?module/i.test(m[1]), src: m[2] }))
+      .filter(b => b.src.trim());
     let parsed = 0;
-    for (const src of blocks) {
-      try { new SourceTextModule(src, { identifier: `${page}:inline` }); parsed++; }
-      catch (e) { console.log(`  \x31[31m✗ ${page} inline\x1b[0m ${e.message}`); }
+    for (const b of blocks) {
+      try {
+        if (b.isModule) new SourceTextModule(b.src, { identifier: `${page}:module` });
+        else new Script(b.src, { filename: `${page}:classic` });
+        parsed++;
+      } catch (e) {
+        console.log(`  \x1b[31m✗ ${page} inline ${b.isModule ? 'module' : 'classic'}\x1b[0m ${e.message}`);
+      }
     }
-    ok(`${page}: ${blocks.length} inline script(s) parse`, parsed === blocks.length,
-       `${parsed}/${blocks.length}`);
+    ok(`${page}: ${blocks.length} inline script(s) parse as their real type`,
+       parsed === blocks.length, `${parsed}/${blocks.length}`);
   } catch (e) {
     ok(`${page}: readable`, false, String(e));
   }

@@ -43,9 +43,11 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections import deque
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import numpy as np
 
@@ -314,8 +316,39 @@ def resample_to_16k(audio, source_rate=INPUT_RATE):
 
 # ── HTTP to the NOVA server ───────────────────────────────────────────────
 
+_VOICE_TOKEN_CACHE = {"url": None, "token": None}
+
+
+def fetch_voice_token(server_url, cache=_VOICE_TOKEN_CACHE, open_fn=None):
+    """Get the per-launch voice token from /api/voice/token.
+
+    The server only answers this on loopback, so refuse a non-local wake
+    target early with a clear reason instead of POSTing into a 401 forever.
+    Returns the token, or None when it cannot be obtained.
+    Cached per server URL so we do not refetch on every detection.
+    """
+    try:
+        parts = urlsplit(server_url)
+        if parts.scheme != "http" or parts.hostname not in ("localhost", "127.0.0.1", "::1"):
+            log("WAKE", f"Refusing non-local wake target {server_url!r}: "
+                        "the voice token is only issued to loopback.")
+            return None
+        if cache.get("url") == server_url and cache.get("token"):
+            return cache["token"]
+        token_url = urlunsplit((parts.scheme, parts.netloc, "/api/voice/token", "", ""))
+        opener = open_fn or (lambda u: urllib.request.urlopen(u, timeout=3.0))
+        with opener(token_url) as resp:
+            token = json.loads(resp.read().decode("utf-8")).get("token")
+        if token:
+            cache["url"], cache["token"] = server_url, token
+        return token
+    except Exception as e:
+        log("WAKE", f"Could not obtain voice token from {server_url}: {e}")
+        return None
+
+
 def send_wake_event(server_url, phrase, score, source="openwakeword", transcript="",
-                    confidence=1.0, post_fn=None):
+                    confidence=1.0, post_fn=None, token_fn=None):
     """Post wake event payload to NOVA server endpoint. Returns True on 200."""
     payload = {
         "type": "wake_detected",
@@ -328,11 +361,17 @@ def send_wake_event(server_url, phrase, score, source="openwakeword", transcript
     }
     if post_fn is not None:
         return bool(post_fn(server_url, payload))
+    token = (token_fn or fetch_voice_token)(server_url)
+    if not token:
+        log("WAKE", "No voice token — event NOT sent. Is the server running with --allow-actions?")
+        return False
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         server_url,
         data=body,
-        headers={"Content-Type": "application/json", "User-Agent": "NOVA-VoiceService/2.0"},
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "NOVA-VoiceService/2.0",
+                 "X-AURA-Voice-Token": token},
         method="POST",
     )
     try:
@@ -343,6 +382,14 @@ def send_wake_event(server_url, phrase, score, source="openwakeword", transcript
                 return True
             log("WAKE", f"Server returned status {resp.status}")
             return False
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            # Server restarted and rotated the token — forget it and retry once.
+            _VOICE_TOKEN_CACHE["token"] = None
+            log("WAKE", "Voice token rejected (server restarted?) — will refetch next event.")
+        else:
+            log("WAKE", f"Server returned status {e.code}")
+        return False
     except Exception as e:
         log("WAKE", f"Could not notify server at {server_url}: {e}")
         return False

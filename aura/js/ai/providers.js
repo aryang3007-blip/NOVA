@@ -172,15 +172,22 @@ export const openai = openAICompatible({
 
 export const groq = openAICompatible({
   id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1',
-  defaultModel: 'llama-3.3-70b-versatile',
-  models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768', 'gemma2-9b-it'],
+  // Groq retired the whole Llama/Mixtral/Gemma generation this list used to
+  // name (llama-3.3-70b-versatile and llama-3.1-8b-instant shut down
+  // 2026-08-16; mixtral and gemma2 earlier). Every old ID now 404s, so the
+  // catalogue below is the live one: GPT-OSS plus Qwen 3.8.
+  defaultModel: 'openai/gpt-oss-120b',
+  models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
   docs: 'https://console.groq.com/keys',
 });
 
 export const openrouter = openAICompatible({
   id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1',
   defaultModel: 'meta-llama/llama-3.3-70b-instruct',
-  models: ['meta-llama/llama-3.3-70b-instruct', 'anthropic/claude-3.5-sonnet', 'openai/gpt-4o-mini', 'google/gemini-flash-1.5'],
+  // Every ID here must be one OpenRouter currently serves; a stale entry
+  // costs a round trip and shows up in the UI as "dead model name".
+  models: ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini',
+           'meta-llama/llama-3.3-70b-instruct', 'google/gemini-2.5-flash'],
   extraHeaders: { 'HTTP-Referer': typeof location !== 'undefined' ? location.origin : 'http://localhost', 'X-Title': 'AURA AI' },
   docs: 'https://openrouter.ai/keys',
 });
@@ -718,10 +725,15 @@ export const VISION_DEFAULTS = {
   gemini: 'gemini-2.5-flash',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-3-5-haiku-20241022',
-  groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
-  // 2.0-era IDs are retired; Claude Sonnet is vision-capable, stable, and
-  // the user's chosen grid fallback.
-  openrouter: 'anthropic/claude-3.5-sonnet',
+  // Groq has NO current vision model: llama-4-scout (the last one) shut down
+  // 2026-07-17, and its recommended replacements — gpt-oss-120b, qwen3.6-27b —
+  // are text-only. The best available there is qwen3.8-27b, which is trained on
+  // image inputs even though Groq does not advertise vision for it. Naming a
+  // text-only model here would silently break screenshot reading.
+  groq: 'qwen/qwen3.8-27b',
+  // `anthropic/claude-3.5-sonnet` was delisted by OpenRouter and 404s. The
+  // 4.x Sonnet ID is the current vision-capable one on that model family.
+  openrouter: 'anthropic/claude-sonnet-4',
 };
 
 /** Static latency hints (lower = faster), used until real bench data exists. */

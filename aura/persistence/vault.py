@@ -12,7 +12,6 @@ or status API outputs.
 import os
 import sys
 import json
-import base64
 import threading
 from pathlib import Path
 from typing import Optional, Dict, Any
@@ -113,6 +112,22 @@ class FallbackCrypto:
     @classmethod
     def unprotect(cls, data: bytes) -> bytes:
         return cls.protect(data)
+
+
+#: What a stored key looks like when it is described rather than revealed.
+#: This used to be `f"{key[:3]}...{key[-4:]}"`, which put seven real characters
+#: of every credential into an ordinary diagnostic response -- a provider key
+#: came back as "gsk...a1b2". The intent was always "show that it exists, never
+#: show the secret", and a fixed-width mask does that without leaking a prefix
+#: or a suffix. Length is kept because it is the one thing that helps diagnose
+#: a truncated paste ("that key is 9 characters, you probably cut it off") and
+#: it is not key material.
+_MASK = "\u2022" * 8
+
+
+def _mask(key: str) -> str:
+    """Describe a key without revealing any part of it."""
+    return _MASK if key else ""
 
 
 class CredentialManager:
@@ -273,7 +288,7 @@ class CredentialManager:
                     prov: {
                         "hasKey": bool(key),
                         "keyLength": len(key),
-                        "preview": f"{key[:3]}...{key[-4:]}" if len(key) >= 10 else "***"
+                        "preview": _mask(key)
                     }
                     for prov, key in keys.items()
                 }
@@ -308,7 +323,7 @@ class CredentialManager:
                 prov: {
                     "hasKey": bool(key),
                     "keyLength": len(key),
-                    "preview": f"{key[:3]}...{key[-4:]}" if len(key) >= 10 else "***"
+                    "preview": _mask(key)
                 }
                 for prov, key in merged.items()
             }

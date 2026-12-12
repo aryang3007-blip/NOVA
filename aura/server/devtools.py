@@ -13,6 +13,9 @@ from urllib.parse import urlparse
 
 # ── sitemap ───────────────────────────────────────────────────────────
 # Canonical in-app pages. flag=None means always on.
+# The sitemap deliberately does NOT list /dev: you are already reading it,
+# so a link to itself is noise. It does list /phase0, /controls and every
+# workspace page.
 PAGES = (
     {"path": "/", "label": "Home", "icon": "\U0001F3E0", "flag": None},
     {"path": "/screen", "label": "Screen", "icon": "\U0001F5B5",
@@ -23,14 +26,29 @@ PAGES = (
      "flag": None},
     {"path": "/db", "label": "Database", "icon": "\U0001F5C4",
      "flag": "page.db"},
-    {"path": "/dev", "label": "Dev / releases", "icon": "\U0001F4DF",
-     "flag": None},
     {"path": "/osint", "label": "OSINT workspace", "icon": "\U0001F6F0",
      "flag": "page.osint"},
     {"path": "/games", "label": "Game Studio", "icon": "\U0001F3AE",
      "flag": "page.games"},
+    {"path": "/forge", "label": "Game Forge", "icon": "\U0001F6E0",
+     "flag": "page.games"},
     {"path": "/models", "label": "3D Models", "icon": "\U0001F9CA",
      "flag": "page.models3d"},
+    {"path": "/phase0", "label": "Phase 0 archive", "icon": "\U0001F4D6",
+     "flag": None},
+    # ── added with the Studio/Voice/Ecosystem work ──────────────────────
+    # These were routed in serve.py and linked from the dock, but never added
+    # here, so /dev's sitemap — the one place that claims to list every page —
+    # had no idea they existed. Anything with a page route belongs in this
+    # tuple; tests/test-devtools-sitemap.py now enforces that.
+    {"path": "/chat", "label": "Chat page", "icon": "\U0001F4AC",
+     "flag": None},
+    {"path": "/ecosystem", "label": "Ecosystem (devices, workspace, browser)",
+     "icon": "\U0001F310", "flag": None},
+    {"path": "/studio", "label": "Video Studio", "icon": "\U0001F3AC",
+     "flag": "page.studio"},
+    {"path": "/voice", "label": "Voice console", "icon": "\U0001F399",
+     "flag": "page.voice"},
 )
 
 

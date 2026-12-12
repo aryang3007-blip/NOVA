@@ -9,7 +9,6 @@ EVERY build path (terminal + bridge) so a bad outline dies before bytes hit
 disk either way.
 """
 
-import json
 from typing import Any, Dict, List, Optional, Tuple
 
 SCHEMAS = {

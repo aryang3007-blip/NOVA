@@ -105,11 +105,25 @@ export class WakeWordEngine {
   startLocalServiceListener() {
     if (this._pollingLocal) return;
     this._pollingLocal = true;
+    this._voiceToken = null;
 
     const poll = async () => {
       if (!this._pollingLocal) return;
       try {
-        const resp = await fetch('/api/voice/events', { cache: 'no-store' });
+        // /api/voice/events requires the per-launch voice token, which the
+        // server only hands to loopback callers. Cache it; drop it on 401 so
+        // a server restart transparently re-issues a fresh one.
+        if (!this._voiceToken) {
+          const tr = await fetch('/api/voice/token', { cache: 'no-store' });
+          if (tr.ok) this._voiceToken = (await tr.json()).token || null;
+        }
+        if (!this._pollingLocal) return;
+        if (!this._voiceToken) throw new Error('voice token unavailable');
+        const resp = await fetch('/api/voice/events', {
+          cache: 'no-store',
+          headers: { 'X-AURA-Voice-Token': this._voiceToken }
+        });
+        if (resp.status === 401) this._voiceToken = null;
         if (resp.ok) {
           const data = await resp.json();
           if (data?.ok && data.event && data.event.type === 'wake_detected') {

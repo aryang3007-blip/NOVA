@@ -16,7 +16,7 @@ import secrets
 import threading
 import time
 
-from server.osint import confidence, fetcher, normalize, planner, registry, resolve, scope
+from server.osint import confidence, fetcher, normalize, planner, resolve, scope
 
 MAX_CONCURRENT_RUNS = 2
 MAX_PARALLEL_FETCH = 6

@@ -1,9 +1,11 @@
 /**
  * AURA :: Persistent Config
  * -------------------------
- * localStorage-backed settings. API keys never leave the browser — AURA has
- * no backend, so keys are sent directly from your machine to the provider
- * you chose. Includes a graceful in-memory fallback when localStorage is
+ * localStorage-backed settings. Keys never leave your machine, but they do
+ * not live only in the browser: setKey() also mirrors them into the local
+ * encrypted vault (persistence/vault.py) so a fresh browser profile can
+ * import them back. They are sent to the provider you chose and nowhere
+ * else. Includes a graceful in-memory fallback when localStorage is
  * blocked (e.g. sandboxed iframe), so the app never hard-crashes.
  */
 
@@ -57,7 +59,25 @@ const DEFAULTS = {
     "7. Keep spoken answers tight (2-5 sentences) unless elaboration or code is requested. " +
     "Use markdown for code. Never invent capabilities you do not have.",
   memoryTurns: 20,             // conversation turns kept in the rolling window
-  persistConversation: true,
+  persistConversation: true,   // master switch: keep chats in the DB at all
+  /**
+   * Temporary chat. ON by default for now: NOVA is used as a voice assistant,
+   * not a chatbot, so the running transcript is scratch space — it lives in
+   * RAM for the session and is NOT written to the database.
+   *
+   * This is independent of long-term memory: `memoryAutoCapture` still lets
+   * AURA keep the handful of things worth keeping (see shouldRemember()).
+   * Turning this off restores the full multi-chat persistence workflow.
+   */
+  temporaryChat: true,
+  memoryAutoCapture: true,     // let AURA save durable facts it hears in chat
+
+  // ── Agent autonomy ────────────────────────────────────────────────────
+  // When true, /do runs steps without asking each time. When false, the
+  // agent calls its `confirm` callback before every action. This key was
+  // read by task-agent.js for a long time but never defined here, so the
+  // `?? true` guard made autonomous mode unconditional and unchangeable.
+  trustedAutonomous: true,
 
   // ── Voice ─────────────────────────────────────────────────────────────
   ttsEnabled: true,
@@ -173,6 +193,10 @@ const DEFAULTS = {
   avatarHair: 'short',         // see HAIRSTYLES in avatar/outfits.js
   avatarHairColor: 'match',    // 'match' follows the palette accent
   avatarBodyType: 'neutral',   // neutral | masculine | feminine | athletic | slim | heavy
+  /** Body construction: 'anime' = swept anatomy + cel shading (default),
+   *  'legacy' = the original 19-capsule primitive body. Both drive the same
+   *  19 bones, so every animation works with either. */
+  avatarStyle: 'anime',        // anime | legacy
   avatarPalette: 'cyan',
   avatarAccessory: 'visor',
   liveData: true,              // master switch for all internet lookups

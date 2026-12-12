@@ -14,7 +14,6 @@ labels are the directive's vocabulary and are never upgraded without evidence.
 """
 
 import http.server
-import os
 import re
 import shutil
 import socket

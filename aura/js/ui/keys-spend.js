@@ -11,6 +11,7 @@
  * All writes go through the same /api/db/* routes the rest of AURA uses.
  */
 
+import { dbFetch } from '../core/db-token.js';
 import { config } from '../core/config.js';
 import { providerList } from '../ai/providers.js';
 import { FEATURE_MANIFEST } from '../features/registry.js';
@@ -201,7 +202,7 @@ export async function renderKeysSpend(host, { toast = () => {} } = {}) {
     // ── DB info (from the status route)
     try {
       const db = await pc?.isAvailable?.();
-      const s = await fetch('/api/db/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
+      const s = await dbFetch('/api/db/status', { cache: 'no-store' }).then(r => r.json()).catch(() => null);
       if (s?.ok) {
         dbBody.querySelectorAll('.ks-dbline').forEach(n => n.remove());
         const line = el('div', 'ks-dbline',

@@ -68,8 +68,20 @@ const PAGE_DEFS = [
     nouns: 'companion(?:\\s+(?:app|page))?' },
   { page: '/controls', label: 'Master Controls', flag: null,
     nouns: '(?:master\\s+controls?|controls?(?:\\s+panel)?|control panel)' },
+  { page: '/studio', label: 'Video Studio', flag: 'page.studio',
+    nouns: '(?:studio|video\\s+studio|video\\s+page)' },
+  { page: '/voice', label: 'Voice console', flag: 'page.voice',
+    nouns: '(?:voice(?:\\s+(?:console|page|routines?))?|routines?(?:\\s+page)?)' },
   { page: '/dev', label: 'Developer page', flag: 'page.dev',
     nouns: '(?:dev|developer)(?:\\s+(?:console|page|tools))?' },
+  // /chat and /ecosystem were the only dock pages missing from this list, so
+  // "open the chat" and "open the ecosystem" fell through to the generic
+  // "/open X" catch and tried to launch a desktop application. Every other
+  // page had a voice entry; these two were discoverable only by clicking.
+  { page: '/chat', label: 'Chat page', flag: null,
+    nouns: '(?:chat|conversation)(?:\\s+(?:page|window|view))?' },
+  { page: '/ecosystem', label: 'Ecosystem', flag: null,
+    nouns: '(?:ecosystem|devices?)(?:\\s+(?:page|view))?' },
   { page: '/', label: 'Home', flag: null,
     nouns: '(?:home(?:\\s+page)?|main\\s+page)' },
 ];
@@ -180,6 +192,96 @@ export function parseChoice(text, count) {
  * @param {string} text
  * @returns {string|null} a slash command (`/timer 300 tea`) or null
  */
+/**
+ * Spoken video-production commands, kept separate from the router stage.
+ *
+ * The router decides what the *conversation* should do with a request. This
+ * decides what the *studio page* should be told when the user is already
+ * talking to NOVA and wants the board opened, a shot added, or the camera
+ * rolling. They are deliberately different jobs, and mixing them is how voice
+ * ends up either doing nothing or doing too much.
+ *
+ * @param {string} text
+ * @returns {{cmd:string, args:object, say:string}|null}
+ */
+export function parseVideoVoice(text) {
+  const raw = String(text || '').replace(/[.!?]+$/, '').trim();
+  if (!raw) return null;
+  const t = raw.toLowerCase().replace(/\s+/g, ' ').trim();
+
+  const secs = (() => {
+    // plural inside the alternation — see the same fix in ai/intent-router.js
+    const d = /(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m)\b/i.exec(t);
+    if (!d) return null;
+    const n = parseFloat(d[1]);
+    const v = Math.round(n * (/^m/.test(d[2].toLowerCase()) ? 60 : 1));
+    return v >= 3 && v <= 900 ? v : null;
+  })();
+  // "start a video call" mentions a video and a start verb, which is exactly
+  // the shape of openStudio. It is a call, not a board.
+  if (/\bvideo ?(?:call|chat|conference|meeting)\b/.test(t)) return null;
+
+  const topic = (() => {
+    const m = /\b(?:about|on|covering|explaining)\s+([a-z0-9][^.,;!?]{2,80})/i.exec(raw);
+    return m ? m[1].trim() : '';
+  })();
+
+  // stop first: "stop recording" must never be read as "start".
+  if (/^(?:stop|end|finish|cut)\s+(?:the\s+)?(?:recording|record(?:ing)?|session|take)\b/.test(t)
+      || /^that(?:'s| is) a wrap$/.test(t)) {
+    return { cmd: 'stopRecording', args: {}, say: 'Stopping the recording.' };
+  }
+
+  // start the camera, rather than a board
+  if (/^(?:start|begin|roll)\s+(?:the\s+)?(?:recording|camera|screen record)/
+      .test(t) || /^record\s+(?:the\s+)?(?:screen|desktop|session)$/.test(t)
+      || t === 'record') {
+    return { cmd: 'startRecording', args: { seconds: secs }, say: 'Recording.' };
+  }
+
+  // a preview of the current board
+  if (/^(?:preview|show me|play)\s+(?:the\s+)?(?:video|board|storyboard|it)$/.test(t)) {
+    return { cmd: 'preview', args: {}, say: 'Previewing the board.' };
+  }
+
+  // export / render
+  if (/^(?:export|render|save|download)\s+(?:the\s+)?(?:video|film|it|clip)$/.test(t)
+      || /^(?:make|render)\s+(?:the\s+)?(?:mp4|webm)$/.test(t)) {
+    return { cmd: 'render', args: {}, say: 'Rendering.' };
+  }
+
+  // add a shot to the board
+  {
+    const add = /^(?:add|insert|append|new)\s+(?:a\s+|an\s+|the\s+)?(?:shot|scene|slide|card)\b/
+      .exec(t);
+    if (add) {
+      // Stop the title where the timing phrase starts: "a shot called sunset
+      // for 10 seconds" is a shot called "sunset" that lasts ten seconds, not
+      // a shot called "sunset for 10 seconds".
+      const title = /(?:called|titled|named)\s+["']?(.+?)(?=["']|\s+(?:for|lasting|of|about)\s+(?:\d|the)|[.,;!?]|$)/i
+        .exec(raw);
+      const shown = title ? title[1].trim().slice(0, 80) : '';
+      return {
+        cmd: 'addScene',
+        args: { title: shown, seconds: secs },
+        say: shown ? `Adding a shot called ${shown}.` : 'Adding a shot.',
+      };
+    }
+  }
+
+  // make / open a board
+  if (/\b(video|film|trailer|reel|storyboard|montage)\b/.test(t)
+      && /\b(make|create|produce|build|generate|open|start|new)\b/.test(t)) {
+    return {
+      cmd: 'openStudio',
+      args: { seconds: secs, topic },
+      say: topic ? `Boarding a video about ${topic}.` : 'Opening the studio.',
+    };
+  }
+
+  return null;
+}
+
 export function interpretSpokenCommand(text) {
   const raw = String(text || '').replace(/[.!?]+$/, '').trim();
   if (!raw) return null;

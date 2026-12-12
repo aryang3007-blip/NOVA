@@ -39,6 +39,13 @@ export class ConversationMemory {
     this.messages = [];
     this.sessionId = ConversationMemory.newId();
     this._loaded = false;
+    /**
+     * Temporary mode: the transcript is scratch space. Messages still live in
+     * RAM (so the model keeps context and the panel shows them), but nothing
+     * is written to storage and the chat index is untouched. Long-term memory
+     * is a separate store and is unaffected — see shouldRemember().
+     */
+    this.temporary = false;
     /* Multi-chat index, same storage namespace: 'messages' stays the ACTIVE
        chat (backward compatible); 'chats-index' + 'chat:<id>' hold the rest.
        null until load() so pre-load callers get a clean empty index. */
@@ -68,7 +75,8 @@ export class ConversationMemory {
   }
 
   async _save() {
-    if (!this.persist) return false;
+    // A temporary chat never reaches storage — that is the whole point.
+    if (!this.persist || this.temporary) return false;
     // Cap what we persist so storage can't grow without bound.
     return this.storage.set('messages', this.messages.slice(-160));
   }
@@ -138,6 +146,41 @@ export class ConversationMemory {
     return true;
   }
 
+  /* ── temporary chat ────────────────────────────────────────────────── */
+
+  /**
+   * Enter or leave temporary mode.
+   *
+   * Entering: the chat that was on screen is already durable, so we simply
+   * start a fresh RAM-only session and never touch the index. The previous
+   * chat stays in the picker, exactly where the user left it.
+   *
+   * Leaving: start a normal persisted session, so the user is not left
+   * talking into a transcript that still refuses to save.
+   *
+   * @param {boolean} on
+   */
+  async setTemporary(on) {
+    const next = !!on;
+    if (next === this.temporary) return this.temporary;
+    this.temporary = next;
+    // Both directions start a clean transcript: mixing a throwaway chat into
+    // a saved one (or vice versa) is exactly the confusion this avoids.
+    this.messages = [];
+    if (next) {
+      this.sessionId = ConversationMemory.newId();
+      this._chats = { activeId: this.sessionId, chats: { ...(this._chats?.chats || {}) } };
+    } else {
+      this.sessionId = ConversationMemory.newId();
+      this.storage.setSession?.(this.sessionId);
+      await this._touchIndex();
+    }
+    return this.temporary;
+  }
+
+  /** True when this chat will not be written to the database. */
+  isTemporary() { return !!this.temporary; }
+
   /* ── chat sessions (new session = new chat) ───────────────────────── */
 
   /** Unique session id: ms time + random tail (no same-ms collisions). */
@@ -166,6 +209,12 @@ export class ConversationMemory {
   }
 
   _touchIndex() {
+    // Do NOT even mutate the index in temporary mode. _saveIndex() already
+    // refuses to write, but the in-RAM index is shared state: recording the
+    // throwaway chat here would sit in memory until the NEXT legitimate save
+    // flushed it to storage, quietly resurrecting a chat the user was told
+    // was never recorded.
+    if (this.temporary) return Promise.resolve(false);
     const idx = this._ensureIndex();
     const id = this.sessionId;
     const prev = idx.chats[id] || {};
@@ -184,12 +233,14 @@ export class ConversationMemory {
   }
 
   async _saveIndex() {
-    if (!this.persist) return false;
+    // No index write in temporary mode: a throwaway chat must not appear in
+    // the chat picker, and must not become the resumed chat on next boot.
+    if (!this.persist || this.temporary) return false;
     return this.storage.set('chats-index', this._ensureIndex());
   }
 
   async _archiveCurrent() {
-    if (!this.persist || !this.messages.length) return false;
+    if (!this.persist || this.temporary || !this.messages.length) return false;
     return this.storage.set('chat:' + this.sessionId, this.messages.slice(-160));
   }
 

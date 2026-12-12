@@ -10,9 +10,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from .db import db_manager
 from .vault import credential_vault
-from .repositories import (
+from .repositories import (  # noqa: F401 — full table set, used by name below
     config_repo, memory_repo, device_repo,
     wake_repo, app_repo, permission_repo
 )

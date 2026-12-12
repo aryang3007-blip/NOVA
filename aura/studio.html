@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOVA · Studio</title>
+<style>
+  :root{
+    --bg:#08080b; --panel:#101018; --card:#15151f; --edge:#242433;
+    --fg:#ececf2; --dim:#a0a0b2; --faint:#6c6c80;
+    --accent:#f0b429; --good:#3ddc97; --bad:#ff6b6b; --warn:#ffcc66;
+    --mono:"SF Mono",Menlo,Consolas,monospace;
+    --font:"Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);
+       font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  header{display:flex;align-items:center;gap:14px;padding:14px 20px;
+         border-bottom:1px solid var(--edge);background:var(--panel);
+         position:sticky;top:0;z-index:20}
+  header h1{font-size:15px;margin:0;letter-spacing:.02em;font-weight:600}
+  header .sub{color:var(--faint);font-size:12px}
+  header .spacer{flex:1}
+  .btn{background:var(--card);border:1px solid var(--edge);color:var(--fg);
+       padding:8px 14px;border-radius:8px;cursor:pointer;font-size:12.5px;
+       font-family:inherit;transition:background .12s,border-color .12s}
+  .btn:hover{background:#1c1c28;border-color:#33334a}
+  .btn.primary{background:var(--accent);color:#181206;border-color:var(--accent);
+               font-weight:600}
+  .btn.primary:hover{background:#ffc84d}
+  .btn:disabled{opacity:.42;cursor:not-allowed}
+  main{max-width:1360px;margin:0 auto;padding:20px;display:grid;
+       grid-template-columns:minmax(0,1fr) 380px;gap:20px;align-items:start}
+  @media (max-width:1080px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--edge);border-radius:14px;
+        padding:16px;margin-bottom:16px}
+  .card h2{font-size:12px;letter-spacing:.14em;text-transform:uppercase;
+           color:var(--dim);margin:0 0 12px;font-family:var(--mono);font-weight:500}
+  label.f{display:block;font-size:10.5px;letter-spacing:.12em;color:var(--faint);
+          font-family:var(--mono);margin-bottom:5px;text-transform:uppercase}
+  input,select,textarea{width:100%;background:var(--card);border:1px solid var(--edge);
+       color:var(--fg);border-radius:8px;padding:9px 11px;font-family:inherit;
+       font-size:13px;outline:none;transition:border-color .12s}
+  input:focus,select:focus,textarea:focus{border-color:var(--accent)}
+  textarea{resize:vertical;min-height:74px;font-family:var(--mono);font-size:12px;
+           line-height:1.55}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+  .style-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+  .style-pick button{background:var(--card);border:1px solid var(--edge);border-radius:9px;
+        padding:9px 6px;cursor:pointer;color:var(--dim);font-family:inherit;font-size:11.5px;
+        transition:all .12s}
+  .style-pick button.on{color:#fff;border-color:var(--accent);background:#241d0c}
+  .swatch{display:block;height:5px;border-radius:3px;margin-bottom:6px}
+
+  /* ── scene list ── */
+  .scene{background:var(--card);border:1px solid var(--edge);border-radius:10px;
+         padding:11px;margin-bottom:9px;position:relative}
+  .scene-head{display:flex;gap:8px;align-items:baseline;margin-bottom:8px}
+  .scene-n{font-family:var(--mono);font-size:11px;color:var(--accent);min-width:22px}
+  .scene-time{font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-left:auto}
+  .scene .del{background:none;border:none;color:var(--faint);cursor:pointer;
+              font-size:15px;padding:0 3px;line-height:1}
+  .scene .del:hover{color:var(--bad)}
+  .mini{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}
+  .mini label.f{margin-bottom:3px}
+
+  /* ── preview ── */
+  .stage{background:#000;border-radius:12px;overflow:hidden;position:relative;
+         display:flex;align-items:center;justify-content:center;min-height:220px}
+  .stage canvas{display:block;max-width:100%;height:auto}
+  .stage .hint{color:var(--faint);font-size:12.5px;padding:40px 20px;text-align:center}
+  .filmstrip{display:flex;gap:6px;overflow-x:auto;padding:10px 0 2px}
+  .filmstrip .thumb{flex:0 0 auto;width:78px;border:2px solid transparent;
+        border-radius:6px;overflow:hidden;cursor:pointer;background:#000}
+  .filmstrip .thumb.on{border-color:var(--accent)}
+  .filmstrip .thumb svg{display:block;width:100%;height:auto}
+  .filmstrip .thumb span{display:block;font-size:9px;color:var(--faint);
+        font-family:var(--mono);padding:2px 3px;text-align:center}
+
+  .note{padding:9px 12px;border-radius:9px;font-size:12.5px;margin:8px 0;
+        border:1px solid var(--edge);background:var(--card)}
+  .note.good{border-color:#1e5c40;background:#0c1f18;color:#8ff0c4}
+  .note.bad{border-color:#5c1e1e;background:#1f0c0c;color:#ffb3b3}
+  .note.warn{border-color:#5c4a1e;background:#1f1a0c;color:#ffd98a}
+  .kv{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;
+      border-bottom:1px solid #1a1a26}
+  .kv:last-child{border-bottom:none}
+  .kv span{color:var(--faint)}
+  .kv b{font-weight:500;font-family:var(--mono);font-size:11.5px}
+  .tw{display:flex;justify-content:space-between;align-items:center;
+      padding:8px 10px;background:var(--card);border:1px solid var(--edge);
+      border-radius:8px;margin-bottom:7px;font-size:12.5px}
+  .tw .tag{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:4px;
+           background:#1e1e2c;color:var(--faint)}
+  .tw .tag.ok{background:#0f2e22;color:var(--good)}
+  .tw .tag.no{background:#2e1414;color:var(--bad)}
+  progress{width:100%;height:6px;border-radius:3px;appearance:none;background:#1a1a26;
+           border:none;overflow:hidden}
+  progress::-webkit-progress-bar{background:#1a1a26;border-radius:3px}
+  progress::-webkit-progress-value{background:var(--accent);border-radius:3px}
+  .rec-dot{width:9px;height:9px;border-radius:50%;background:var(--bad);
+           display:inline-block;animation:pulse 1s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>STUDIO</h1>
+  <span class="sub">storyboard → render</span>
+  <span class="spacer"></span>
+  <button class="btn" id="btn-board">STORYBOARD</button>
+  <button class="btn" id="btn-fit" title="Lengthen shots until the narration fits — and tell you exactly what it changed">FIT NARRATION</button>
+  <button class="btn" id="btn-stills">SAVE STILLS</button>
+  <button class="btn primary" id="btn-record">● RECORD VIDEO</button>
+  <a class="btn" href="/" title="Back to NOVA">◀ HOME</a>
+</header>
+
+<main>
+  <!-- ═══════════ LEFT: the board ═══════════ -->
+  <div>
+    <div class="card">
+      <h2>The board</h2>
+      <div class="grid2">
+        <div>
+          <label class="f" for="f-title">Title</label>
+          <input id="f-title" placeholder="The Long Night" autocomplete="off">
+        </div>
+        <div>
+          <label class="f" for="f-sub">Subtitle</label>
+          <input id="f-sub" placeholder="A short film" autocomplete="off">
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <label class="f">Look</label>
+        <div class="style-pick" id="style-pick"></div>
+      </div>
+
+      <div class="grid2" style="margin-top:12px">
+        <div>
+          <label class="f" for="f-aspect">Shape</label>
+          <select id="f-aspect"></select>
+        </div>
+        <div>
+          <label class="f" for="f-mood">Music mood</label>
+          <select id="f-mood">
+            <option value="neutral">Neutral</option>
+            <option value="calm">Calm</option>
+            <option value="tense">Tense</option>
+            <option value="uplifting">Uplifting</option>
+            <option value="sombre">Sombre</option>
+            <option value="playful">Playful</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Shots <span id="scene-count" style="color:var(--faint)"></span></h2>
+      <div id="scenes"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="btn-add">+ ADD SHOT</button>
+        <button class="btn" id="btn-add-title">+ TITLE CARD</button>
+        <button class="btn" id="btn-add-stat">+ STAT</button>
+        <button class="btn" id="btn-add-quote">+ QUOTE</button>
+        <button class="btn" id="btn-add-outro">+ OUTRO</button>
+        <span class="spacer" style="flex:1"></span>
+        <button class="btn" id="btn-example">LOAD EXAMPLE</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Preview</h2>
+      <div class="stage" id="stage">
+        <div class="hint">Add a shot, then press STORYBOARD.</div>
+      </div>
+      <div class="filmstrip" id="strip"></div>
+    </div>
+  </div>
+
+  <!-- ═══════════ RIGHT: facts + render ═══════════ -->
+  <div>
+    <div class="card">
+      <h2>Running time</h2>
+      <div id="totals"><div class="kv"><span>scenes</span><b>0</b></div></div>
+      <div id="overrun-slot"></div>
+    </div>
+
+    <div class="card">
+      <h2>Render</h2>
+      <div id="renderers"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="btn primary" id="btn-export" style="flex:1">EXPORT</button>
+      </div>
+      <div id="export-slot"></div>
+      <progress id="prog" value="0" max="100" style="display:none;margin-top:10px"></progress>
+      <div id="rec-status"></div>
+    </div>
+
+    <div class="card">
+      <h2>Projects</h2>
+      <div id="projects"></div>
+    </div>
+
+    <div class="card">
+      <h2>Activity</h2>
+      <div id="log" style="font-family:var(--mono);font-size:10.5px;color:var(--faint);
+           max-height:180px;overflow:auto;line-height:1.7"></div>
+    </div>
+  </div>
+</main>
+
+<script type="module" src="/js/studio.js"></script>
+</body>
+</html>

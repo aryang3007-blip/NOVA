@@ -67,7 +67,6 @@ def _capabilities(p):
 
 
 def _set_key(p):
-    res = registry.__dict__  # noqa: F841  (keep import shape explicit)
     out = arena.save_key(p.get("key"))
     if not out.get("ok"):
         return out

@@ -21,10 +21,7 @@ brick the site:
     from persistence.feature_flags import FLAGS, is_on, set_flag, reset, defs
 """
 
-import json
-import os
 import re
-import time
 
 from .repositories import config_repo
 
@@ -42,6 +39,12 @@ FLAG_DEFS = [
     {"id": "page.phone", "kind": "page", "default": True, "protected": False,
      "label": "Phone companion page (/phone)",
      "desc": "Android companion pairing page."},
+    {"id": "page.studio", "kind": "page", "default": True, "protected": False,
+     "label": "Video Studio (/studio)",
+     "desc": "Storyboard, preview and record a video. Off = the page and its dock entry disappear."},
+    {"id": "page.voice", "kind": "page", "default": True, "protected": False,
+     "label": "Voice console (/voice)",
+     "desc": "Live parse, routines and confirmation. Off = the page and its dock entry disappear."},
     {"id": "page.dev", "kind": "page", "default": True, "protected": False,
      "label": "Developer page (/dev)",
      "desc": "Version + release notes page."},

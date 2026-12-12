@@ -99,8 +99,34 @@ export class DeviceManager {
     return Array.from(this.devices.values());
   }
 
+  /**
+   * Every connected device, whatever it is.
+   *
+   * AURA's ecosystem is no longer phone-only: speakers, TVs, cars, watches,
+   * sensors and hubs all pair through the same gateway and all belong here.
+   * `kind` is the only difference, so filtering by it is the caller's job.
+   */
+  listPairedDevices() {
+    return this.listDevices().filter(d => d.status === 'connected');
+  }
+
+  /** Devices of a given kind, connected, e.g. 'speaker' or 'tv'. */
+  listByKind(kind) {
+    return this.listPairedDevices().filter(d => d.kind === kind);
+  }
+
+  /** The kinds currently present, for building a picker. */
+  availableKinds() {
+    return [...new Set(this.listPairedDevices().map(d => d.kind))].sort();
+  }
+
+  /**
+   * Kept because three older call sites use it, and dropping it silently
+   * would break them. It is now explicitly a phone-only view, not "all
+   * devices", which is what the old name implied.
+   */
   listPairedPhones() {
-    return this.listDevices().filter(d => d.kind === 'phone' && d.status === 'connected');
+    return this.listByKind('phone');
   }
 
   /**

@@ -18,6 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 AURA_ROOT = HERE.parent.parent
 STATUS_PATH = AURA_ROOT / "STATUS.json"
+VERSION_PATH = AURA_ROOT / "VERSION.json"
 
 # What this tree claims to be. Updated by hand when a feature lands or moves;
 # the test battery underneath is what keeps the claims honest.
@@ -50,6 +51,24 @@ def main(argv=None):
         "features": FEATURES,
     }
     STATUS_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+    # ── keep VERSION.json's assert count honest ──────────────────────────
+    # /dev renders VERSION.json.assertions in a card headed ASSERTIONS. That
+    # number was hand-maintained and had already drifted (4839 published while
+    # the battery actually ran 4857), so the page stated a fact nobody
+    # re-derived. The battery is the authority on how many assertions pass;
+    # let it write the number instead of asking a human to remember.
+    #
+    # Deliberately only touches `assertions`: the release notes, codename and
+    # version are editorial and must not be overwritten by a test run.
+    try:
+        ver = json.loads(VERSION_PATH.read_text(encoding="utf-8"))
+        if ver.get("assertions") != args.n_pass:
+            ver["assertions"] = args.n_pass
+            VERSION_PATH.write_text(json.dumps(ver, indent=2, ensure_ascii=False) + "\n",
+                                    encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"[write-status] could not update VERSION.json assertions: {e}")
 
     feats = " | ".join(f"{k}={v}" for k, v in FEATURES.items())
     print(f"FEATURE_STATUS: {feats}")

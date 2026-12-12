@@ -47,7 +47,12 @@ def S(t):
 
 S("REGISTRY DEFAULTS — everything ON, core protected")
 defs = ff.defs()
-rec("38 registrable features/pages/pipelines", len(defs) == 43, str(len(defs)))
+# 45: 43 before the Studio and Voice pages were added. The count is pinned on
+# purpose so a new flag is a deliberate registration, not a side effect — and
+# so a flag that silently disappears is caught here.
+rec("45 registrable features/pages/pipelines", len(defs) == 45, str(len(defs)))
+rec("the Studio and Voice pages are registrable page flags",
+    {"page.studio", "page.voice"} <= {d["id"] for d in defs})
 rec("all default to ON", all(d["on"] for d in defs))
 rec("controls page + chat panel locked", {"page.controls", "panel.chat"} <= set(ff.counts()["protected"]))
 rec("every flag id matches the validated key pattern", all(__import__("re").match(r"^[A-Za-z][A-Za-z0-9._-]{0,63}$", d["id"]) for d in defs))
@@ -66,8 +71,8 @@ rec("whole store corrupt → everything ON", all(ff.is_on(d["id"]) for d in defs
 S("API — /api/db/flags")
 api_handler = persistence_api.PersistenceAPIHandler
 r = api_handler.handle_get("/api/db/flags", {})
-rec("GET returns ok + 38 flags", r[0].get("ok") and len(r[0]["flags"]) == 43)
-rec("counts present", r[0]["counts"]["total"] == 43 and r[0]["counts"]["off"] == 0)
+rec("GET returns ok + 45 flags", r[0].get("ok") and len(r[0]["flags"]) == 45)
+rec("counts present", r[0]["counts"]["total"] == 45 and r[0]["counts"]["off"] == 0)
 
 r = api_handler.handle_post("/api/db/flags", {"id": "page.phone", "enabled": False})
 rec("POST turns a page OFF", r[0]["ok"] and ff.is_on("page.phone") is False)

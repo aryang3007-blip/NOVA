@@ -6,10 +6,15 @@
  * when running standalone or in Node unit tests.
  */
 
+import { dbFetch } from './db-token.js';
+
 export class PersistenceClient {
   constructor({ baseUrl = '', fetchImpl = null } = {}) {
     this.baseUrl = baseUrl;
-    this._fetch = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    const rawFetch = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
+    // Every /api/db/* route is token-gated, so route all of this client's
+    // traffic through dbFetch. It is a drop-in: same signature, same Response.
+    this._fetch = rawFetch ? (url, opts) => dbFetch(url, opts, { fetchImpl: rawFetch }) : null;
     this._available = null;
     this._memCache = new Map();
   }

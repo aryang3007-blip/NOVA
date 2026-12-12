@@ -6,6 +6,7 @@
  * This is the proof that the plugin path actually works.
  */
 
+import { dbFetch } from '../core/db-token.js';
 import { bus, EV } from '../core/bus.js';
 import { state } from '../core/state.js';
 import { config } from '../core/config.js';
@@ -79,6 +80,18 @@ export function registerBuiltins(registry, ctx) {
   registry.register({
     id: 'ping', name: 'Ping', description: 'Round-trip latency and subsystem health.',
     commands: [{
+      name: 'dev', aliases: ['devconsole', 'trace'], usage: '/dev',
+      help: 'Developer console — how AURA is thinking',
+      run: async (args, c) => {
+        // The dock entry for this panel is gone (the dock is panels people
+        // use constantly; this one is for debugging). /dev is the way in.
+        c?.ui?.openPanel?.('devconsole');
+        return '⌬ **Developer console opened.** Every routing decision, tool '
+          + 'call and model hop is traced here — use the panel on the left, '
+          + 'or run `/why <message>` to see how one message would be routed.';
+      },
+    },
+    {
       name: 'ping', aliases: ['health'], usage: '/ping',
       help: 'Server round-trip latency + subsystem health',
       run: async () => {
@@ -1197,7 +1210,7 @@ export function registerBuiltins(registry, ctx) {
         if (/^status$/.test(q)) {
           let j = null;
           try {
-            const r = await fetch('/api/db/osint/runs?limit=5',
+            const r = await dbFetch('/api/db/osint/runs?limit=5',
               { headers: { 'X-AURA-Token': token }, cache: 'no-store' });
             j = await r.json();
           } catch (e) { return `⚠ Run list failed: ${e.message}`; }
@@ -1268,7 +1281,7 @@ export function registerBuiltins(registry, ctx) {
           }
           let j = null;
           try {
-            const r = await fetch('/api/db/backup', { method: 'POST',
+            const r = await dbFetch('/api/db/backup', { method: 'POST',
               headers: { 'Content-Type': 'application/json', 'X-AURA-Token': token }, body: '{}' });
             j = await r.json();
           } catch (e) { return `⚠ Backup failed: ${e.message}`; }

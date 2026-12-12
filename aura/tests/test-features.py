@@ -874,9 +874,10 @@ ok("controls page calls only the safe flags API",
    "/api/db/flags" in _ctrl and "exec(" not in _ctrl)
 ok("controls page has RESET ALL (never stuck off)",
    "flags/reset" in _ctrl)
+_idx = open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
 ok("index.html hides nav from flags (data-flag wiring)",
-   'data-flag="page.live"' in open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
-   and 'data-flag="ui.keys"' in open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read())
+   _idx.count('data-flag="panel.') >= 7          # every dock panel is flag-wired
+   and 'data-flag="ui.keys"' in _idx)            # settings sections too
 try:
     from persistence import feature_flags as _ff
     _ff.reset()
@@ -901,9 +902,11 @@ ok("osint assets exist (js + css + d.ts)",
    and os.path.isfile(os.path.join(_UI_DIR, "css", "osint.css"))
    and os.path.isfile(os.path.join(_UI_DIR, "types", "osint.d.ts")))
 _index_src = open(os.path.join(_UI_DIR, "index.html"), encoding="utf-8").read()
-ok("osint dock entry is flag-wired",
-   'data-flag="page.osint"' in _index_src and 'dock-osint' in _index_src
-   and 'href="/osint"' in _index_src)
+# The dock entry was removed on purpose: the dock is panels, not pages.
+# The page must still exist and still be routed.
+ok("osint page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "osint.html"))
+   and 'dock-osint' not in _index_src)
 _serve_src = open(os.path.join(_UI_DIR, "server", "serve.py"), encoding="utf-8").read()
 ok("serve.py routes /osint behind page.osint",
    '"/osint"' in _serve_src and '_feature_on("page.osint")' in _serve_src)
@@ -962,9 +965,9 @@ ok("games preview iframe is sandboxed",
 ok("games assets exist (js + css)",
    os.path.isfile(os.path.join(_UI_DIR, "js", "games.js"))
    and os.path.isfile(os.path.join(_UI_DIR, "css", "games.css")))
-ok("games dock entry is flag-wired",
-   'data-flag="page.games"' in _index_src and 'dock-games' in _index_src
-   and 'href="/games"' in _index_src)
+ok("games page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "games.html"))
+   and 'dock-games' not in _index_src)
 ok("serve.py routes /games behind page.games",
    '"/games"' in _serve_src and '_feature_on("page.games")' in _serve_src)
 ok("serve.py serves play + redirect routes",
@@ -1025,9 +1028,232 @@ ok("serve.py exposes dev endpoints",
    and '"/api/ollama/timeout"' in _serve_src)
 ok("serve.py feeds the recent ring",
    "record_hit" in _serve_src)
+# ── NO UNDEFINED NAMES (the cleanup-pass regression) ───────────────────
+# An unused-import sweep removed two FUNCTION-LOCAL imports that were used a
+# few lines below (`from ddgs import DDGS` inside _general). Every test still
+# passed; the feature raised NameError. This walks each module's own scopes and
+# fails on a name that is read in a scope where nothing binds it -- a cheap,
+# dependency-free substitute for a type checker.
+#
+# Scope-aware on purpose: a module-wide name set would have missed the original
+# bug, because DDGS WAS bound elsewhere in the file (inside another function's
+# probe). What matters is whether it is bound in the scope that reads it.
+try:
+    import ast as _ast
+    import builtins as _bi
+
+    _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    class _ScopeCheck(_ast.NodeVisitor):
+        """Collect, per function scope, names read but never bound there."""
+
+        def __init__(self):
+            self.problems = []
+
+        def _scan(self, fn, extra_bound=()):
+            bound = set(extra_bound)
+            reads = []
+            # local bindings inside this function body (not nested funcs)
+            for node in _ast.walk(fn):
+                if node is not fn and isinstance(
+                        node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                    bound.add(node.name)
+                    continue
+                if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                    for a in node.names:
+                        bound.add((a.asname or a.name).split(".")[0])
+                elif isinstance(node, _ast.Name):
+                    if isinstance(node.ctx, _ast.Store):
+                        bound.add(node.id)
+                    elif isinstance(node.ctx, _ast.Load):
+                        reads.append((node.id, node.lineno))
+                elif isinstance(node, _ast.arg):
+                    bound.add(node.arg)
+                elif isinstance(node, _ast.ExceptHandler) and node.name:
+                    bound.add(node.name)
+                elif isinstance(node, (_ast.Global, _ast.Nonlocal)):
+                    bound.update(node.names)
+            for name, line in reads:
+                if name in bound or hasattr(_bi, name):
+                    continue
+                self.problems.append((fn.name, name, line))
+
+    def _undefined_in(path):
+        try:
+            tree = _ast.parse(open(path, encoding="utf-8").read())
+        except SyntaxError:
+            return []
+        # module scope: imports, top-level defs, assignments
+        module_bound = set(dir(_bi)) | {"__file__", "__name__", "__doc__"}
+        # Walk the whole module, not just tree.body: `_HAS_PYAUTOGUI` and friends
+        # are bound inside a module-level try/except, and DEFAULT values are
+        # evaluated where the def sits. Anything assigned at module level --
+        # however deeply nested in an if/try -- is a module global by the time
+        # a function body runs.
+        def _module_level(node):
+            """True if this node executes in module scope (not inside a def)."""
+            return True
+
+        stack = list(tree.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                module_bound.add(node.name)
+                # defaults and decorators run in module scope; the body does not
+                for d in getattr(node, "decorator_list", []):
+                    stack.append(d)
+                _args = getattr(node, "args", None)   # ClassDef has none
+                if _args is not None:
+                    for d in list(getattr(_args, "defaults", [])) + \
+                            [x for x in getattr(_args, "kw_defaults", []) if x is not None]:
+                        stack.append(d)
+                continue
+            if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                for a in node.names:
+                    module_bound.add((a.asname or a.name).split(".")[0])
+            elif isinstance(node, _ast.Name) and isinstance(node.ctx, _ast.Store):
+                module_bound.add(node.id)
+            elif isinstance(node, _ast.ExceptHandler) and node.name:
+                module_bound.add(node.name)
+            elif isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                pass
+            for child in _ast.iter_child_nodes(node):
+                stack.append(child)
+        checker = _ScopeCheck()
+
+        def _scan_with_enclosing(fn, outer):
+            # Names bound in the enclosing function(s) are visible here too.
+            local = set(outer)
+            for node in _ast.walk(fn):
+                if node is not fn and isinstance(
+                        node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                    local.add(node.name)
+                    continue
+                if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                    for a in node.names:
+                        local.add((a.asname or a.name).split(".")[0])
+                elif isinstance(node, _ast.Name) and isinstance(node.ctx, _ast.Store):
+                    local.add(node.id)
+                elif isinstance(node, _ast.arg):
+                    local.add(node.arg)
+                elif isinstance(node, _ast.ExceptHandler) and node.name:
+                    local.add(node.name)
+                elif isinstance(node, (_ast.Global, _ast.Nonlocal)):
+                    local.update(node.names)
+            checker._scan(fn, module_bound | local)
+            for child in _ast.iter_child_nodes(fn):
+                for sub in _ast.walk(child):
+                    if isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        if sub in _ast.walk(child) and sub is not fn:
+                            pass
+            for child in fn.body:
+                for sub in _ast.walk(child):
+                    if isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        _scan_with_enclosing(sub, module_bound | local)
+
+        for node in tree.body:
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                _scan_with_enclosing(node, module_bound)
+        return sorted({f"{fn}:{name} (line {line})"
+                       for fn, name, line in checker.problems})
+
+    _bad = {}
+    for _d in ("server", "services", "persistence"):
+        for _root, _dirs, _files in os.walk(os.path.join(_ROOT_DIR, _d)):
+            _dirs[:] = [x for x in _dirs if x != "__pycache__"]
+            for _f in _files:
+                if _f.endswith(".py"):
+                    _p = os.path.join(_root, _f)
+                    _u = _undefined_in(_p)
+                    if _u:
+                        _bad[os.path.relpath(_p, _ROOT_DIR)] = _u
+    ok("no function reads a name it never binds (or imports)",
+       not _bad, str(sorted(_bad.items())[:3]))
+    ok("the undefined-name scan read a meaningful number of modules",
+       sum(1 for _d in ("server", "services", "persistence")
+           for _r, _dd, _ff in os.walk(os.path.join(_ROOT_DIR, _d))
+           for _x in _ff if _x.endswith(".py")) > 40)
+except Exception as _e:  # noqa: BLE001
+    ok("undefined-name scan is runnable", False, str(_e))
+
+# ── PRIVACY COPY MUST MATCH WHAT THE CODE DOES ─────────────────────────
+# config.js setKey() mirrors every key into the server-side vault, so the old
+# "no backend / keys stored only in this browser" wording was false. Copy that
+# describes security behaviour drifts silently unless something compares it to
+# the behaviour; this does.
+try:
+    _idx = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "index.html"), encoding="utf-8").read()
+    _cfg = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "js", "core", "config.js"), encoding="utf-8").read()
+    ok("index.html no longer claims AURA has no backend",
+       "no backend" not in _idx.lower())
+    ok("config.js no longer claims AURA has no backend",
+       "no backend" not in _cfg.lower())
+    ok("the copy mentions the local vault it actually uses",
+       "vault" in _idx.lower())
+    ok("the copy still promises no telemetry",
+       "no telemetry" in _idx.lower() or "no telemetry" in _cfg.lower())
+    ok("setKey really does mirror to the vault (the reason the copy changed)",
+       "saveCredential" in _cfg)
+    # "only in this browser" is legitimate wording for MEMORY (which really is
+    # browser-local). What must not appear is that phrase attached to KEYS.
+    _setupjs = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "js", "ui", "setup.js"), encoding="utf-8").read()
+    ok("no copy promises a key is browser-only",
+       "key is stored only in this browser" not in (_idx + _cfg + _setupjs).lower())
+    ok("memory copy may still say browser-only (it is true there)",
+       "only in this browser" in _idx.lower())
+except Exception as _e:  # noqa: BLE001
+    ok("privacy copy is checkable", False, str(_e))
+
+# ── VAULT: describing a key must never reveal part of it ────────────────
+# This used to be f"{key[:3]}...{key[-4:]}" -- seven real characters of every
+# credential, handed to any caller of /api/db/vault and /api/db/vault/profiles.
+# A provider key came back as "gsk...a1b2", which is enough to confirm a leaked
+# key against a real account. The mask is now fixed width and contains no
+# characters from the key at all.
+try:
+    from persistence import credential_vault as _cv
+    _KEY = "gsk_AUDIT1234567890abcdefWXYZ"
+    _cv.set_key("auditprov", _KEY, profile="audittest")
+    _meta = _cv.list_profiles().get("audittest", {}).get("auditprov", {})
+    _merged = _cv.list_configured_providers().get("auditprov", {})
+    ok("vault metadata still reports existence", _meta.get("hasKey") is True, str(_meta))
+    ok("vault metadata still reports length", _meta.get("keyLength") == len(_KEY), str(_meta))
+    for _label, _m in (("profiles", _meta), ("merged", _merged)):
+        _vis = "".join(str(v) for v in _m.values())
+        ok(f"{_label}: mask contains no key prefix", _KEY[:3] not in _vis, _vis)
+        ok(f"{_label}: mask contains no key suffix", _KEY[-4:] not in _vis, _vis)
+        ok(f"{_label}: mask contains no long fragment",
+           not any(_KEY[i:i + 4] in _vis for i in range(0, len(_KEY) - 3)), _vis)
+    ok("preview is a fixed-width mask",
+       _meta.get("preview") == "\u2022" * 8, repr(_meta.get("preview")))
+    ok("two different keys produce identical masks",
+       __import__("persistence.vault", fromlist=["_mask"])._mask("a" * 20)
+       == __import__("persistence.vault", fromlist=["_mask"])._mask("b" * 20))
+    ok("empty key masks to empty string",
+       __import__("persistence.vault", fromlist=["_mask"])._mask("") == "")
+    _cv.set_key("auditprov", "", profile="audittest")   # cleanup
+except Exception as _e:  # noqa: BLE001
+    ok("vault metadata is testable", False, str(_e))
+
 try:
     from server import devtools as _dt
-    ok("sitemap lists 9 pages", len(_dt.sitemap()) == 9)
+    _sm = _dt.sitemap()
+    # 14 since Studio, Voice, Chat, Ecosystem and Forge were registered. The
+    # count is pinned on purpose: a page that gains a route without gaining a
+    # sitemap entry is exactly the bug this caught. tests/test-devtools-sitemap.py
+    # now derives the expected set from serve.py instead of pinning a number,
+    # so this check is the belt to that one's braces.
+    _paths = {p["path"] for p in _sm}
+    ok("sitemap lists every page (Phase 0 in, /dev excluded)",
+       len(_sm) == 14 and "/phase0" in _paths and "/dev" not in _paths,
+       f"{len(_sm)} pages: {sorted(_paths)}")
+    ok("sitemap includes the Studio and Voice pages",
+       {"/studio", "/voice"} <= _paths, str(sorted(_paths)))
+    ok("sitemap includes the Chat and Ecosystem pages",
+       {"/chat", "/ecosystem"} <= _paths, str(sorted(_paths)))
     ok("links validation rejects js urls",
        _dt.valid_url("javascript:alert(1)") is None
        and _dt.valid_url("/games") == "/games")
@@ -1048,9 +1274,9 @@ ok("models assets exist (js + css + vendored loader)",
    os.path.isfile(os.path.join(_UI_DIR, "js", "models3d.js"))
    and os.path.isfile(os.path.join(_UI_DIR, "css", "models3d.css"))
    and os.path.isfile(os.path.join(_UI_DIR, "vendor", "loaders", "GLTFLoader.js")))
-ok("models dock entry is flag-wired",
-   'data-flag="page.models3d"' in _index_src and 'dock-models' in _index_src
-   and 'href="/models"' in _index_src)
+ok("models page exists (dock entry removed by design)",
+   os.path.isfile(os.path.join(_UI_DIR, "models.html"))
+   and 'dock-models' not in _index_src)
 ok("serve.py routes /models behind page.models3d",
    '"/models"' in _serve_src and '_feature_on("page.models3d")' in _serve_src)
 ok("serve.py serves model files (guarded)",

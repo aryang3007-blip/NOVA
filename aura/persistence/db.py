@@ -13,7 +13,6 @@ import os
 import sqlite3
 import threading
 import time
-import shutil
 from pathlib import Path
 
 # Thread-local storage for SQLite connections

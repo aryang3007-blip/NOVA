@@ -5,10 +5,8 @@ Handles all /api/db/* endpoints for GET, POST, and DELETE.
 Zero raw SQL exposed over HTTP. Clean semantic domain operations.
 """
 
-import json
 import os
 import time
-from urllib.parse import urlparse, parse_qs
 from typing import Tuple, Dict, Any, Optional
 
 from .db import db_manager
@@ -354,7 +352,7 @@ class PersistenceAPIHandler:
                     "counts": feature_flags.counts()}, 200
 
         if sub == "flags/reset":
-            st = feature_flags.reset()
+            feature_flags.reset()
             return {"ok": True, "message": "All features reset to ON.",
                     "flags": feature_flags.defs(),
                     "counts": feature_flags.counts()}, 200

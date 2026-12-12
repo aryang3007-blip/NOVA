@@ -23,6 +23,8 @@ let _loaded = false;    // true only after a SUCCESSFUL server read
 const LABELS = {
   'page.live': 'AURA Live',
   'page.phone': 'Phone companion',
+  'page.studio': 'Video Studio',
+  'page.voice': 'Voice console',
   'page.dev': 'Developer page',
   'page.db': 'Database manager',
   'dev.imageTest': 'Image production test UI',
@@ -58,12 +60,13 @@ const _apply = (list) => {
  * returned state is empty = everything ON.
  * @returns {Promise<Record<string, boolean>>}
  */
+import { dbFetch } from '../core/db-token.js';
 export function loadFlags(force = false) {
   if (_loaded && !force) return Promise.resolve(_state);
   if (_inflight && !force) return _inflight;
   _inflight = (async () => {
     try {
-      const r = await fetch('/api/db/flags', { cache: 'no-store' });
+      const r = await dbFetch('/api/db/flags', { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
       if (!j.ok) throw new Error(j.message || 'bad flags payload');
@@ -110,7 +113,7 @@ export function applyFlagVisibility(root = document) {
 /** POST a flag change; re-syncs cache from the server response. */
 export async function setFlag(id, enabled) {
   try {
-    const r = await fetch('/api/db/flags', {
+    const r = await dbFetch('/api/db/flags', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id, enabled: !!enabled }),
@@ -171,7 +174,7 @@ export async function renderControlsChip(el) {
 /** Reset every flag to ON; re-syncs cache. */
 export async function resetFlags() {
   try {
-    const r = await fetch('/api/db/flags/reset', {
+    const r = await dbFetch('/api/db/flags/reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

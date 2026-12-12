@@ -25,6 +25,7 @@ if _AURA_ROOT not in _sys.path:
     _sys.path.insert(0, _AURA_ROOT)
 
 import http.server
+import ipaddress
 import socketserver
 import json
 import os
@@ -131,6 +132,10 @@ for a in args:
         PORT = int(a)
 
 TOKEN = secrets.token_urlsafe(24)
+# Voice has its OWN per-launch token. It is issued only to loopback callers of
+# /api/voice/token, so a LAN client cannot mint wake events with the desktop
+# token, and the wake service never needs the host's control credential.
+VOICE_TOKEN = secrets.token_urlsafe(24)
 
 OLLAMA_BASE = os.environ.get("AURA_OLLAMA", "http://localhost:11434")
 for i, a in enumerate(args):
@@ -166,7 +171,9 @@ except Exception:
 import time as _t_start
 import queue as _queue
 _START_TIME = _t_start.time()
-_VOICE_EVENT_QUEUE = _queue.Queue()
+# Bounded: an unauthenticated producer could previously fill this forever.
+# The consumer drains one event per poll, so 64 is far more than a burst.
+_VOICE_EVENT_QUEUE = _queue.Queue(maxsize=64)
 
 bridge = None
 if ALLOW_ACTIONS:
@@ -218,6 +225,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ".wasm": "application/wasm", ".json": "application/json",
         ".css": "text/css", ".svg": "image/svg+xml",
         ".task": "application/octet-stream", ".tflite": "application/octet-stream",
+        # Avatar / model assets. A dropped-in VRM or GLB must arrive with the
+        # right type or GLTFLoader and the browser both refuse it.
+        ".glb": "model/gltf-binary", ".gltf": "model/gltf+json",
+        ".vrm": "model/gltf-binary", ".bin": "application/octet-stream",
+        ".hdr": "image/vnd.radiance", ".ktx2": "image/ktx2",
     }
 
     def __init__(self, *a, **kw):
@@ -236,8 +248,52 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             self.close_connection = True
 
+    def _local_client(self):
+        """True when the TCP peer is loopback. Uses the real socket peer, never
+        forwarding headers, so a LAN client cannot claim to be local."""
+        try:
+            return ipaddress.ip_address(self.client_address[0]).is_loopback
+        except (ValueError, IndexError, TypeError):
+            return False
+
+    def _local_host(self):
+        """Also require a loopback Host header. A page on attacker.example can
+        point DNS at 127.0.0.1; its Host header no longer matches, so it cannot
+        collect a credential through DNS rebinding."""
+        try:
+            host = urlparse("//" + (self.headers.get("Host") or "")).hostname
+            if not host:
+                return False
+            if host.lower() == "localhost":
+                return True
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
     def _authed(self):
-        return self.headers.get("X-AURA-Token") == TOKEN
+        return secrets.compare_digest(
+            self.headers.get("X-AURA-Token", "").encode(), TOKEN.encode())
+
+    def _voice_authed(self):
+        return secrets.compare_digest(
+            self.headers.get("X-AURA-Voice-Token", "").encode(), VOICE_TOKEN.encode())
+
+    def _db_gate(self):
+        """Guard every /api/db/* route. Returns a JSON error tuple, or None to
+        continue.
+
+        The vault lives under /api/db/, so this was previously readable by any
+        LAN client with no credential at all. The token is the host token from
+        /api/db/token (loopback-only). Loopback callers without a token are
+        still refused — otherwise the gate would be decorative on the host.
+        """
+        if not ALLOW_ACTIONS:
+            return {"ok": False, "code": "actions_disabled",
+                    "message": "Actions disabled. Restart with --allow-actions"}, 403
+        if not self._authed():
+            return {"ok": False, "code": "bad_token",
+                    "message": "Database requires the local host token (/api/db/token)."}, 401
+        return None
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -281,8 +337,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        # ── /api/db/token — credential for the /api/db/* persistence routes.
+        #    Deliberately the SAME host token rather than a second secret: one
+        #    credential keeps the browser, OSINT page and tests consistent, and
+        #    it is still loopback-only so LAN clients cannot mint one.
+        if path == "/api/db/token":
+            if not ALLOW_ACTIONS:
+                return self._json({"ok": False, "message": "Actions disabled. Restart with --allow-actions"}, 403)
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Database is local only."}, 403)
+            return self._json({"ok": True, "token": TOKEN})
+
         # ── Database & Persistence API
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             q = parse_qs(urlparse(self.path).query)
             try:
                 data, code = PersistenceAPIHandler.handle_get(path, q)
@@ -319,7 +389,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /screen — AURA Live, the full screen-control page.
-        if path in ("/screen", "/screen/"):
+        # /live is kept as an alias: the page is CALLED "AURA Live" and that is
+        # the URL people type, bookmark and link to. It used to 404.
+        if path in ("/screen", "/screen/", "/live", "/live/"):
             if not _feature_on("page.live"):
                 return self._json({"ok": False, "message": "AURA Live is turned off in Master Controls.", "code": "feature_off"}, 404)
             try:
@@ -394,6 +466,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
 
         # ── /osint — OSINT workspace (self-audit, entity/infra, claim verify).
+        # ── /phase0 ── the Phase 0 archive: a standalone document page that
+        #    explains how NOVA came to exist. Its own visual language on
+        #    purpose; it is a record, not a cockpit.
+        if path in ("/phase0", "/phase0/", "/archive", "/archive/"):
+            try:
+                with open(os.path.join(ROOT, "phase0.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"phase0 page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if path in ("/osint", "/osint/"):
             if not _feature_on("page.osint"):
                 return self._json({"ok": False, "message": "OSINT workspace is turned off in Master Controls.", "code": "feature_off"}, 404)
@@ -420,6 +509,73 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     body = f.read()
             except Exception as e:
                 return self._json({"ok": False, "message": f"models page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # ── /ecosystem — devices beyond the phone (AURA subsystem)
+        # /devices is kept as an alias: the sidebar entry is "ECOSYSTEM" but
+        # the community already links /devices, and a dead link to a page that
+        # exists is the sort of thing that reads as "it is broken".
+        # ── /studio — video production (storyboard + render)
+        if path in ("/studio", "/studio/", "/video", "/video/"):
+            if not _feature_on("page.studio"):
+                return self._json({"ok": False, "message": "Video Studio is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "studio.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"studio page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # ── /voice — the voice console (routines, live parse, confirmation)
+        if path in ("/voice", "/voice/", "/routines", "/routines/"):
+            if not _feature_on("page.voice"):
+                return self._json({"ok": False, "message": "The Voice console is turned off in Master Controls.", "code": "feature_off"}, 404)
+            try:
+                with open(os.path.join(ROOT, "voice.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"voice page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path in ("/ecosystem", "/ecosystem/", "/devices", "/devices/"):
+            try:
+                with open(os.path.join(ROOT, "ecosystem.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"ecosystem page missing: {e}"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        # ── /chat — the clean, dedicated chat surface
+        if path in ("/chat", "/chat/"):
+            try:
+                with open(os.path.join(ROOT, "chat.html"), "rb") as f:
+                    body = f.read()
+            except Exception as e:
+                return self._json({"ok": False, "message": f"chat page missing: {e}"}, 404)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -588,6 +744,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             data["ok"] = True
             data["actionsEnabled"] = ALLOW_ACTIONS
             data["os"] = (bridge.SYSTEM if bridge else None)
+            # When the assertion count was actually measured, so /dev can tell
+            # a verified number from one carried over from an older release.
+            try:
+                with open(os.path.join(ROOT, "STATUS.json"), "r", encoding="utf-8") as f:
+                    data["assertionsGenerated"] = (json.load(f) or {}).get("generated")
+            except Exception:
+                data["assertionsGenerated"] = None
             if ollama_proxy:
                 st = ollama_proxy.status(OLLAMA_BASE, with_capabilities=False)
                 data["ollama"] = {"running": st.get("running", False),
@@ -609,7 +772,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ollama_st = {"running": st.get("running", False), "models": st.get("names", [])}
 
             wake_st = getattr(self.server, "_wake_status", {"status": "ONLINE", "engine": "openWakeWord / Whisper"})
-            paired_count = len(devices.PAIRED) if devices else 0
+            # devices tracks its registry in _devices and exposes it through
+            # status(); there is no PAIRED attribute (this used to raise
+            # AttributeError and kill /api/health with an empty 500).
+            try:
+                paired_count = int(devices.status().get("count", 0)) if devices else 0
+            except Exception:
+                paired_count = 0
             doc_avail = bool(docbuilder)
 
             return self._json({
@@ -644,8 +813,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "devices": [], "message": str(e)})
 
+        # ── /api/voice/token — the wake service (and the local wake engine)
+        #    fetch this. Loopback + loopback Host only: a LAN browser cannot
+        #    obtain it, so it cannot forge wake events.
+        if path == "/api/voice/token":
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Voice service is local only."}, 403)
+            return self._json({"ok": True, "token": VOICE_TOKEN})
+
         # ── /api/voice/events — Event stream polling for local Python voice service
         if path == "/api/voice/events":
+            if not self._voice_authed():
+                return self._json({"ok": False, "message": "Invalid voice token."}, 401)
             try:
                 ev = _VOICE_EVENT_QUEUE.get(timeout=10.0)
                 return self._json({"ok": True, "event": ev})
@@ -657,6 +836,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == "/api/token":
             if not ALLOW_ACTIONS:
                 return self._json({"ok": False, "message": "Actions disabled. Restart with --allow-actions"}, 403)
+            # LAN companions must never receive the host's control token. The
+            # phone flow uses /api/device/* and its own pairing token, so this
+            # does not affect pairing.
+            if not self._local_client() or not self._local_host():
+                return self._json({"ok": False, "message": "Host actions require localhost."}, 403)
             return self._json({"ok": True, "token": TOKEN})
 
         # ── Real system metrics. Browsers cannot read CPU/RAM, so the UI
@@ -865,6 +1049,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "message": f"Database error: {e}"}, 500)
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             body = self._read_body(limit=5 << 20)
             try:
                 p = json.loads(body or b"{}")
@@ -896,20 +1083,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json({"ok": False}, 400)
 
         # ── /api/voice/wake — Endpoint for Python wake_service.py
+        #    Requires the voice token: wake events trigger commands, so an
+        #    anonymous LAN POST must not be able to synthesise one.
         if path == "/api/voice/wake":
+            if not self._voice_authed():
+                return self._json({"ok": False, "message": "Invalid voice token."}, 401)
             body = self._read_body()
             if body is None:
                 return self._json({"ok": False, "message": "Payload too large"}, 413)
             try:
                 payload = json.loads(body or b"{}")
+                if not isinstance(payload, dict):
+                    return self._json({"ok": False, "message": "Payload must be an object."}, 400)
             except Exception:
                 return self._json({"ok": False, "message": "Bad JSON"}, 400)
 
             p_type = payload.get("type", "wake_detected")
             phrase = payload.get("phrase", "Hey Nova")
-            score = float(payload.get("score", 1.0))
+            # Validated: a non-numeric score used to raise ValueError and drop
+            # the connection instead of answering 400.
+            try:
+                score = float(payload.get("score", 1.0))
+            except (TypeError, ValueError):
+                return self._json({"ok": False, "message": "score must be a number."}, 400)
             source = payload.get("source", "openwakeword")
-            ts = float(payload.get("timestamp", _t_start.time()))
+            try:
+                ts = float(payload.get("timestamp", _t_start.time()))
+            except (TypeError, ValueError):
+                ts = _t_start.time()
 
             # Debounce protection (ignore duplicate wake events within 1.2s)
             last_ts = getattr(self.server, "_last_wake_ts", 0.0)
@@ -926,7 +1127,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "transcript": payload.get("transcript", ""),
                 "command": payload.get("command", "")
             }
-            _VOICE_EVENT_QUEUE.put(ev)
+            try:
+                _VOICE_EVENT_QUEUE.put_nowait(ev)
+            except _queue.Full:
+                # Nobody is polling. Drop the event rather than block the
+                # request thread forever; say so honestly instead of lying.
+                return self._json({"ok": False, "code": "queue_full",
+                                   "message": "Wake event dropped: no consumer is polling."}, 503)
             _log(c(32, f"  🎙 WAKE EVENT RECEIVED: {phrase} (score: {score:.2f}, source: {source})"))
             return self._json({"ok": True, "message": "Wake event queued"})
 
@@ -1073,6 +1280,203 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             _data = _devtools.write_file(_p.get("path"), _p.get("text"))
             return self._json(_data, 200 if _data.get("ok") else 400)
 
+        # ══════════════════════════════════════════════════════════════
+        #  SUBSYSTEM AURA — workspace, browser, ecosystem  (POST only)
+        #  These live in do_POST, not do_GET: the whole UI talks to them with
+        #  dbFetch(), which is a POST. Putting them in do_GET made every route
+        #  404 while the page itself loaded fine — the worst kind of bug to
+        #  read from a screenshot.
+        # ══════════════════════════════════════════════════════════════
+        if path.startswith("/api/workspace") or path.startswith("/api/browser") \
+                or path.startswith("/api/ecosystem") \
+                or path.startswith("/api/video") or path.startswith("/api/vcmd"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            body = self._read_body()
+            if body is None:
+                return self._json({"ok": False, "message": "Payload too large"}, 413)
+            try:
+                p = json.loads(body or b"{}")
+            except Exception:
+                return self._json({"ok": False, "message": "Bad JSON"}, 400)
+
+            # ── workspace (confined environment) ──────────────────────
+            if path.startswith("/api/workspace"):
+                try:
+                    from server import workspace as _wsmod
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"workspace unavailable: {e}"}, 500)
+                sub = path[len("/api/workspace"):].strip("/")
+                if sub in ("", "summary"):
+                    return self._json(_wsmod.summary())
+                if sub == "create":
+                    return self._json(_wsmod.create(p.get("name"), p.get("provider", "sandbox"),
+                                                    p.get("description", "")))
+                if sub == "destroy":
+                    return self._json(_wsmod.destroy(p.get("id")))
+                if sub == "assign":
+                    return self._json(_wsmod.assign(p.get("subsystem", "aura"), p.get("id")))
+                if sub == "ls":
+                    return self._json(_wsmod.ls(p.get("id"), p.get("path", "")))
+                if sub == "read":
+                    return self._json(_wsmod.read(p.get("id"), p.get("path", "")))
+                if sub == "write":
+                    return self._json(_wsmod.write(p.get("id"), p.get("path", ""),
+                                                   p.get("content", "")))
+                if sub == "mkdir":
+                    return self._json(_wsmod.mkdir(p.get("id"), p.get("path", "")))
+                if sub == "rm":
+                    return self._json(_wsmod.remove(p.get("id"), p.get("path", "")))
+                if sub == "vm":
+                    return self._json(_wsmod.vm_action(p.get("id"), p.get("action", "start")))
+                return self._json({"ok": False, "message": f"Unknown workspace route '{sub}'"}, 404)
+
+            # ── confined browser ──────────────────────────────────────
+            if path.startswith("/api/browser"):
+                try:
+                    from server import browser_confined as _br
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"browser unavailable: {e}"}, 500)
+                sub = path[len("/api/browser"):].strip("/")
+                if sub in ("", "summary"):
+                    return self._json(_br.summary())
+                if sub == "allow":
+                    return self._json(_br.allow(p.get("host")))
+                if sub == "disallow":
+                    return self._json(_br.disallow(p.get("host")))
+                if sub == "private":
+                    return self._json(_br.set_allow_private(p.get("on", False)))
+                if sub == "render":
+                    return self._json(_br.render_plan(p.get("url")))
+                if sub == "text":
+                    # The only route here that touches the network. It is
+                    # still gated by the allowlist INSIDE the module, so an
+                    # allowlist bug is not silently bypassed by the route.
+                    return self._json(_br.fetch_text(p.get("url")))
+                if sub == "history":
+                    return self._json({"ok": True, "history": _br.history()})
+                if sub == "clear":
+                    return self._json(_br.clear_history())
+                return self._json({"ok": False, "message": f"Unknown browser route '{sub}'"}, 404)
+
+            # ── ecosystem (devices) ───────────────────────────────────
+            #    The guard is load-bearing, not decoration. The sibling blocks
+            #    above all return, so reaching here means the path did not match
+            #    workspace or browser — but it reached here for /api/video and
+            #    /api/vcmd too, and without this test every one of those routes
+            #    came back as "Unknown ecosystem route '<nonsense>'", because
+            #    path[14:] of /api/video/summary is "mary".
+            if path.startswith("/api/ecosystem"):
+                try:
+                    from server import ecosystem as _eco
+                except Exception as e:
+                    return self._json({"ok": False, "message": f"ecosystem unavailable: {e}"}, 500)
+                sub = path[len("/api/ecosystem"):].strip("/")
+                if sub in ("", "summary", "list"):
+                    return self._json(_eco.summary())
+                if sub == "register":
+                    return self._json(_eco.register(p))
+                if sub == "unregister":
+                    return self._json(_eco.unregister(p.get("id")))
+                if sub == "heartbeat":
+                    return self._json(_eco.heartbeat(p.get("id"), p.get("info")))
+                if sub == "send":
+                    return self._json(_eco.dispatch(p.get("id"), p.get("command"), p.get("params")))
+                if sub == "send-group":
+                    return self._json(_eco.dispatch_group(p.get("kind"), p.get("command"),
+                                                          p.get("params")))
+                return self._json({"ok": False, "message": f"Unknown ecosystem route '{sub}'"}, 404)
+
+        # ── video production ──────────────────────────────────────
+        if path.startswith("/api/video"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            # NOTE: `p` is already parsed by the group guard above. Do not
+            # read the body again here — rfile is a socket, and a second
+            # read() on an already-drained keep-alive connection BLOCKS until
+            # the client's timeout. That turned every /api/video and /api/vcmd
+            # call into a 20-second hang with an empty reply.
+            try:
+                from server import video as _vid
+            except Exception as e:
+                return self._json({"ok": False, "message": f"video unavailable: {e}"}, 500)
+            sub = path[len("/api/video"):].strip("/")
+            if sub in ("", "summary", "list"):
+                return self._json(_vid.summary())
+            if sub == "storyboard":
+                return self._json(_vid.storyboard(p))
+            if sub == "fit":
+                # Adjust the board so the narration fits, reporting every shot
+                # it changed. Accepts a raw spec or an existing project id.
+                spec = p
+                if p.get("id"):
+                    proj = _vid.get(p.get("id"))
+                    if not proj:
+                        return self._json({"ok": False,
+                                           "message": "No such video project."}, 404)
+                    spec = proj["board"]
+                return self._json(_vid.fit(spec, target_seconds=p.get("targetSeconds")))
+            if sub == "create":
+                return self._json(_vid.create(p))
+            if sub == "get":
+                proj = _vid.get(p.get("id"))
+                return self._json({"ok": True, "project": _vid._public(proj)} if proj
+                                  else {"ok": False, "message": "No such video project."})
+            if sub == "update":
+                return self._json(_vid.update(p.get("id"), p))
+            if sub == "destroy":
+                return self._json(_vid.destroy(p.get("id")))
+            if sub == "render":
+                return self._json(_vid.render(p.get("id"), p.get("renderer") or "webcanvas",
+                                              p.get("format") or "mp4"))
+            if sub == "stills":
+                return self._json(_vid.export_stills(p.get("id")))
+            if sub == "sheet":
+                proj = _vid.get(p.get("id"))
+                if not proj:
+                    return self._json({"ok": False, "message": "No such video project."}, 404)
+                idx = p.get("index")
+                if idx is None:
+                    svg = _vid.contact_sheet(proj["board"])
+                else:
+                    try:
+                        idx = int(idx)
+                    except Exception:
+                        return self._json({"ok": False, "message": "Scene index must be a number."}, 400)
+                    if not (0 <= idx < len(proj["board"]["scenes"])):
+                        return self._json({"ok": False, "message": "No such scene."}, 404)
+                    svg = _vid.scene_svg(proj["board"], idx)
+                return self._json({"ok": True, "svg": svg})
+            return self._json({"ok": False, "message": f"Unknown video route '{sub}'"}, 404)
+
+            # ── voice routines ───────────────────────────────────────
+        if path.startswith("/api/vcmd"):
+            if not self._authed():
+                return self._json({"ok": False, "message": "Bad token."}, 401)
+            # NOTE: `p` is already parsed by the group guard above. Do not
+            # read the body again here — rfile is a socket, and a second
+            # read() on an already-drained keep-alive connection BLOCKS until
+            # the client's timeout. That turned every /api/video and /api/vcmd
+            # call into a 20-second hang with an empty reply.
+            try:
+                from server import voice_routines as _vr
+            except Exception as e:
+                return self._json({"ok": False, "message": f"voice routines unavailable: {e}"}, 500)
+            sub = path[len("/api/vcmd"):].strip("/")
+            if sub in ("", "summary", "routines"):
+                return self._json(_vr.summary())
+            if sub == "parse":
+                return self._json(_vr.run(p.get("text")))
+            if sub == "define":
+                return self._json(_vr.define(p.get("name"), p.get("phrase"), p.get("steps")))
+            if sub == "forget":
+                return self._json(_vr.forget(p.get("name")))
+            if sub == "reset":
+                return self._json(_vr.reset_session())
+            if sub == "session":
+                return self._json({"ok": True, "session": _vr.session_state()})
+            return self._json({"ok": False, "message": f"Unknown voice-command route '{sub}'"}, 404)
+
         if path != "/api/action":
             return self._json({"ok": False, "message": "Not found"}, 404)
         if not ALLOW_ACTIONS:
@@ -1109,6 +1513,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_DELETE(self):
         path = urlparse(self.path).path
         if path.startswith("/api/db/"):
+            _deny = self._db_gate()
+            if _deny:
+                return self._json(_deny[0], _deny[1])
             q = parse_qs(urlparse(self.path).query)
             body = self._read_body()
             try:
@@ -1195,7 +1602,6 @@ def _get_uptime_str():
     return f"{hours}h {minutes:02d}m {seconds:02d}s"
 
 def _get_cli_model_info():
-    global _CLI_MODEL
     if _CLI_API_PROVIDER:
         meta = CLI_API_PROVIDERS.get(_CLI_API_PROVIDER, {})
         model_name = _CLI_API_MODEL or meta.get("default_model", "?")
@@ -1242,7 +1648,6 @@ def _render_cli_banner():
     cyan = lambda t: c(36, t)
     green = lambda t: c(32, t)
     magenta = lambda t: c(35, t)
-    yellow = lambda t: c(33, t)
     white = lambda t: c(37, t)
     dim = lambda t: c(90, t)
     bold = lambda t: c(1, t)
@@ -1432,6 +1837,17 @@ def _cli_pick_entry(entries, choice):
     return entries[n - 1] if 1 <= n <= len(entries) else None
 
 
+def reset_ollama_model():
+    """Clear the pinned Ollama model so the CLI goes back to auto-selection.
+
+    One function rather than a bare assignment in two places: the previous
+    version of this reset was written inside _cli_model_menu() WITHOUT a
+    `global`, which silently did nothing while reporting success.
+    """
+    global _CLI_MODEL
+    _CLI_MODEL = ""
+
+
 def _cli_model_menu():
     """Interactive /model picker: [1..5] API providers, [6] Ollama, [7] auto."""
     entries = _cli_menu_entries()
@@ -1461,7 +1877,7 @@ def _cli_model_menu():
         say(c(32, f"  ◈ CLI now chats via {e['label']} ({e['model']})"))
     elif e["id"] == "ollama-auto":
         _cli_set_api("", "")
-        _CLI_MODEL = ""
+        reset_ollama_model()
         say(c(32, "  CLI back to Ollama auto."))
     else:
         _cli_set_api("", "")
@@ -2382,7 +2798,6 @@ def _cli_doc_spec(kind, topic, slides=0, audience="", details="", complete_fn=No
 
 
 def _cli_chat(text):
-    global _CLI_MODEL
     messages = [
         {"role": "system", "content": "You are AURA, a concise AI assistant in a terminal CLI. Keep answers short and direct. Use plain text, avoid markdown except for code blocks."},
         {"role": "user", "content": text},
@@ -2486,7 +2901,6 @@ def _phone_cli(arg=""):
 
 
 def _terminal_repl_loop():
-    global _CLI_MODEL
     import time
     time.sleep(0.5)
     while True:
@@ -2723,7 +3137,7 @@ def _terminal_repl_loop():
                         _cli_show_ollama_models(arg)
                     elif lowarg == "auto":
                         _cli_set_api("", "")
-                        _CLI_MODEL = ""
+                        reset_ollama_model()
                         say(c(32, f"  CLI set to Ollama auto. Active: {_cli_active_backend()['label']}"))
                     elif ":" in lowarg or lowarg in CLI_API_PROVIDERS or lowarg.split(":")[0] in CLI_API_PROVIDERS:
                         pid = lowarg.split(":")[0]
