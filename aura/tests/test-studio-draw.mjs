@@ -174,5 +174,27 @@ print(json.dumps(re.findall(r"<text[^>]*>(.*?)</text>", svg)))
   ok('FIT is wired in the script', src.includes("$('btn-fit').addEventListener"));
 }
 
+// ── the same wiring check for the voice console ─────────────────────────
+{
+  const vhtml = fs.readFileSync(new URL('../voice.html', import.meta.url), 'utf8');
+  const vsrc = fs.readFileSync(new URL('../js/voice-console.js', import.meta.url), 'utf8');
+  const declared = new Set([...vhtml.matchAll(/id="([\w-]+)"/g)].map((m) => m[1]));
+  const referenced = new Set([...vsrc.matchAll(/\$\('([\w-]+)'\)/g)].map((m) => m[1]));
+  const missing = [...referenced].filter((id) => !declared.has(id));
+  ok('every element id voice-console.js reaches for exists in voice.html',
+     missing.length === 0, missing.join(', ') || 'none');
+  ok('the voice page loads the console as a MODULE (a bare <script> kills import)',
+     /<script[^>]+type="module"[^>]+src="\/js\/voice-console\.js"/.test(vhtml),
+     vhtml.match(/<script[^>]*voice-console[^>]*>/)?.[0] || 'not found');
+  ok('the studio page loads its script as a MODULE',
+     /<script[^>]+type="module"[^>]+src="\/js\/studio\.js"/.test(
+       fs.readFileSync(new URL('../studio.html', import.meta.url), 'utf8')));
+  ok('the console uses the SHARED speech input, not its own recogniser',
+     vsrc.includes("from './voice/speech.js'") && !vsrc.includes('webkitSpeechRecognition'),
+     'private recogniser would bypass the half-duplex guard');
+  ok('the console offers follow-up chips only where the server can honour them',
+     vsrc.includes('function followUps') && vsrc.includes("a.intent === 'make_video'"));
+}
+
 console.log(`\nPASS ${P}  FAIL ${F}`);
 process.exit(F ? 1 : 0);

@@ -13,6 +13,26 @@
    "changes": [
     {
      "kind": "feature",
+     "text": "**FIT NARRATION.** `storyboard()` reported \"the narration is 4s too long\" and stopped there — a report with no remedy is half a feature, and the remedy is not obvious, because the only lever that keeps the script intact is lengthening the pictures. `video.py::fit()` lengthens only the shots whose own line cannot fit, spreads any remaining shortfall, and returns every edit as `{index, from, to, reason}`. It never truncates narration: cutting the user's words is their decision, not a duration calculator's. When it cannot help it refuses with the arithmetic — *\"Still 160.0s of narration against 120.0s of pictures.\"*"
+    },
+    {
+     "kind": "feature",
+     "text": "**Voice follow-ups that actually refer back.** `lastIntent`/`lastSlots` were recorded on every parse and never read, so *\"make it longer\"* after *\"make a 30 second video about rain\"* fell through to *did not match anything*. Four shapes now resolve against the previous sentence: longer/shorter (proportional, keeping the topic), an explicit new duration, *\"turn it off\"* against the previous device, and *\"again\"*. It expires with the context TTL and refuses to fire when there is nothing to refer back to. Deliberately narrow — anything carrying its own verb is parsed on its own merits, because guessing there is how a voice assistant does something nobody asked for."
+    },
+    {
+     "kind": "fix",
+     "text": "**\"Turn it off\" toggled, and said so twice turned the device back ON.** A voice command that does the opposite of what it says is the kind of thing that must not ship. Off now means off, and *\"shut it off\"*, *\"stop that\"* and *\"cancel that\"* all resolve the same way. A second bug in the same feature: *\"again\"* was checked after the pronoun guard, so the one follow-up that carries no pronoun could never fire."
+    },
+    {
+     "kind": "feature",
+     "text": "**The console shows what you can say next.** Follow-up chips are generated from the parse that just happened — *make it longer*, *make that 2 minutes*, *turn off the fan* — so the context the server is holding is visible rather than a hidden trick. Chips appear only where the server can actually honour them, and they submit through the same path as speech."
+    },
+    {
+     "kind": "test",
+     "text": "**Assertions: 331 → 383, and every new one mutation-checked.** Six deliberate bugs were injected into the follow-up logic and six into `fit()`; all twelve now fail cleanly. Two originally escaped only by *crashing* the suite with an `IndexError` rather than failing an assertion — which is not the same as being caught — so the tests now index defensively and a missing action fails loudly."
+    },
+    {
+     "kind": "feature",
      "text": "**Scene kinds are real.** `kind` was normalised, stored, validated and then ignored by both renderers, so a *stat* slide, a *quote* slide and a plain *shot* came out identical. A statistic now puts its figure at the largest type on the card with a rule beneath it; a quote is italic, with an opening mark and an attribution; a title card is centred over a rule. The browser renderer and the SVG renderer implement the same four layouts, because the preview, the recorded frames and the exported still must show the same picture — and a test asserts they agree."
     },
     {

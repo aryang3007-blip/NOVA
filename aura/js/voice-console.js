@@ -201,7 +201,37 @@ function renderParse(r) {
       </div>
       ${r.actions.map((a, i) => actionCard(a, i)).join('')}
       ${r.spoken ? `<div class="say">NOVA would say: “${esc(r.spoken)}”</div>` : ''}
+      ${followUps(r)}
     </div>`;
+}
+
+/**
+ * What can be said NEXT, given what was just understood.
+ *
+ * The server remembers the previous command for two minutes but the page gave
+ * no sign of it, so "make it longer" looked like a guess rather than a
+ * feature. These chips are generated from the parse that just happened, so the
+ * affordance is only offered when the server can actually honour it. Clicking
+ * one submits it through the same path as speech.
+ */
+function followUps(r) {
+  const a = (r.actions || [])[0];
+  if (!a) return '';
+  const chips = [];
+  if (a.intent === 'make_video') {
+    chips.push('make it longer', 'make it shorter', 'make that 2 minutes', 'again');
+  } else if (a.slots?.device) {
+    chips.push(`turn off the ${esc(a.slots.device)}`, 'again');
+    if (a.needsConfirm) chips.push('yes', 'no');
+  } else {
+    chips.push('again');
+  }
+  const uniq = [...new Set(chips)];
+  return `<div class="chips" style="margin-top:10px">
+    <span style="font-size:10px;color:var(--faint);font-family:var(--mono);
+                 letter-spacing:.1em;align-self:center">THEN SAY</span>
+    ${uniq.map((c) => `<span class="chip" data-say="${esc(c)}">${esc(c)}</span>`).join('')}
+  </div>`;
 }
 
 function actionCard(a, i) {
@@ -321,6 +351,11 @@ $('btn-reset').addEventListener('click', async () => {
   renderConfirm(null);
   $('parse-out').innerHTML = '';
   log('r', 'context cleared');
+});
+
+$('parse-out').addEventListener('click', (e) => {
+  const v = e.target?.dataset?.say;
+  if (v) submit(v);
 });
 
 $('btn-define').addEventListener('click', defineRoutine);
