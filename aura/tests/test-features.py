@@ -1028,6 +1028,68 @@ ok("serve.py exposes dev endpoints",
    and '"/api/ollama/timeout"' in _serve_src)
 ok("serve.py feeds the recent ring",
    "record_hit" in _serve_src)
+# ── PRIVACY COPY MUST MATCH WHAT THE CODE DOES ─────────────────────────
+# config.js setKey() mirrors every key into the server-side vault, so the old
+# "no backend / keys stored only in this browser" wording was false. Copy that
+# describes security behaviour drifts silently unless something compares it to
+# the behaviour; this does.
+try:
+    _idx = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "index.html"), encoding="utf-8").read()
+    _cfg = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "js", "core", "config.js"), encoding="utf-8").read()
+    ok("index.html no longer claims AURA has no backend",
+       "no backend" not in _idx.lower())
+    ok("config.js no longer claims AURA has no backend",
+       "no backend" not in _cfg.lower())
+    ok("the copy mentions the local vault it actually uses",
+       "vault" in _idx.lower())
+    ok("the copy still promises no telemetry",
+       "no telemetry" in _idx.lower() or "no telemetry" in _cfg.lower())
+    ok("setKey really does mirror to the vault (the reason the copy changed)",
+       "saveCredential" in _cfg)
+    # "only in this browser" is legitimate wording for MEMORY (which really is
+    # browser-local). What must not appear is that phrase attached to KEYS.
+    _setupjs = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "js", "ui", "setup.js"), encoding="utf-8").read()
+    ok("no copy promises a key is browser-only",
+       "key is stored only in this browser" not in (_idx + _cfg + _setupjs).lower())
+    ok("memory copy may still say browser-only (it is true there)",
+       "only in this browser" in _idx.lower())
+except Exception as _e:  # noqa: BLE001
+    ok("privacy copy is checkable", False, str(_e))
+
+# ── VAULT: describing a key must never reveal part of it ────────────────
+# This used to be f"{key[:3]}...{key[-4:]}" -- seven real characters of every
+# credential, handed to any caller of /api/db/vault and /api/db/vault/profiles.
+# A provider key came back as "gsk...a1b2", which is enough to confirm a leaked
+# key against a real account. The mask is now fixed width and contains no
+# characters from the key at all.
+try:
+    from persistence import credential_vault as _cv
+    _KEY = "gsk_AUDIT1234567890abcdefWXYZ"
+    _cv.set_key("auditprov", _KEY, profile="audittest")
+    _meta = _cv.list_profiles().get("audittest", {}).get("auditprov", {})
+    _merged = _cv.list_configured_providers().get("auditprov", {})
+    ok("vault metadata still reports existence", _meta.get("hasKey") is True, str(_meta))
+    ok("vault metadata still reports length", _meta.get("keyLength") == len(_KEY), str(_meta))
+    for _label, _m in (("profiles", _meta), ("merged", _merged)):
+        _vis = "".join(str(v) for v in _m.values())
+        ok(f"{_label}: mask contains no key prefix", _KEY[:3] not in _vis, _vis)
+        ok(f"{_label}: mask contains no key suffix", _KEY[-4:] not in _vis, _vis)
+        ok(f"{_label}: mask contains no long fragment",
+           not any(_KEY[i:i + 4] in _vis for i in range(0, len(_KEY) - 3)), _vis)
+    ok("preview is a fixed-width mask",
+       _meta.get("preview") == "\u2022" * 8, repr(_meta.get("preview")))
+    ok("two different keys produce identical masks",
+       __import__("persistence.vault", fromlist=["_mask"])._mask("a" * 20)
+       == __import__("persistence.vault", fromlist=["_mask"])._mask("b" * 20))
+    ok("empty key masks to empty string",
+       __import__("persistence.vault", fromlist=["_mask"])._mask("") == "")
+    _cv.set_key("auditprov", "", profile="audittest")   # cleanup
+except Exception as _e:  # noqa: BLE001
+    ok("vault metadata is testable", False, str(_e))
+
 try:
     from server import devtools as _dt
     _sm = _dt.sitemap()

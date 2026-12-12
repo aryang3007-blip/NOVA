@@ -5,7 +5,7 @@ Manages desktop security capability grants in SQLite.
 """
 
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict
 from ..db import db_manager
 
 

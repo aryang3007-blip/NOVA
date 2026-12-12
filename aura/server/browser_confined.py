@@ -43,6 +43,7 @@ SAFETY
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import socket
 import time
@@ -128,6 +129,42 @@ def _is_private_host(host: str) -> bool:
                 or ip.is_reserved or ip.is_multicast):
             return True
     return False
+
+
+def _resolve_public(url: str) -> list:
+    """Resolve the URL's host ONE time and return the vetted addresses.
+
+    The gate used to call getaddrinfo() and then hand the *hostname* to
+    urllib, which resolved it a second time. Between those two lookups the
+    name could be repointed at 127.0.0.1 (DNS rebinding), so the address that
+    was checked was not the address that was connected to. Resolving here and
+    connecting to exactly what we checked closes that window.
+    """
+    host = urllib.parse.urlsplit(url).hostname or ""
+    port = urllib.parse.urlsplit(url).port
+    if not port:
+        port = 443 if urllib.parse.urlsplit(url).scheme == "https" else 80
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+    except Exception as e:
+        raise Refused(f"Could not resolve {host}: {e}")
+    vetted = []
+    for fam, _, _, _, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except Exception:
+            continue
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast) and not _allow_private["on"]:
+            raise Refused(
+                f"{host} resolves to a private or loopback address "
+                f"({ip}). Allowing it would let the confined browser reach "
+                "this machine's own services. Enable \u201cAllow private "
+                "addresses\u201d if that is genuinely what you want.")
+        vetted.append((fam, sockaddr))
+    if not vetted:
+        raise Refused(f"{host} has no usable address.")
+    return vetted
 
 
 def check_allowed(url: str) -> str:
@@ -248,13 +285,130 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _dial_pinned(pinned_ips, address, *a, **kw):
+    """Connect to one of the vetted addresses, ignoring DNS.
+
+    `pinned_ips` is the vetted list, in resolution order. Trying them in turn
+    matters on a dual-stack host: "localhost" resolves to ::1 first, and a
+    server bound only to 127.0.0.1 is unreachable over v6 -- the old code
+    dialled the first answer and reported a connection refused for a host that
+    was in fact listening. Every address in this list has already passed the
+    private-network check, so trying the next one cannot widen access.
+    """
+    last = None
+    for ip in pinned_ips:
+        try:
+            return socket.create_connection((ip, address[1]), *a, **kw)
+        except OSError as e:
+            last = e
+    raise last if last else OSError(f"no address for {address[0]}")
+
+
+class _PinnedMixin:
+    """Dial a vetted address while keeping the hostname for Host: and SNI.
+
+    Overriding _create_connection() -- the one hook both HTTPConnection and
+    HTTPSConnection use to open the socket -- means the pin applies to plain
+    HTTP, HTTPS and the tunnelled path alike, with no second copy of connect().
+    """
+
+    _pinned_ip = None
+
+    def _pin(self, pinned_ip):
+        """Adopt the vetted address and re-point the socket hook at it.
+
+        http.client stores `self._create_connection = socket.create_connection`
+        as an INSTANCE attribute in __init__, so overriding the method on a
+        subclass does nothing -- the instance attribute wins. Replacing it here
+        is what actually pins the dial; without this the class looked correct
+        and silently connected to a freshly resolved hostname instead.
+
+        `bare` is captured at construction, but the CALL goes through the
+        module attribute so a test (or a future transport swap) that patches
+        socket.create_connection still sees the dial. That is also what keeps
+        the pin honest: the address is fixed, the mechanism is not.
+        """
+        self._pinned_ip = pinned_ip
+        ips = pinned_ip if isinstance(pinned_ip, (list, tuple)) \
+            else ([pinned_ip] if pinned_ip else [])
+        if ips:
+            self._create_connection = (
+                lambda address, *a, **kw: _dial_pinned(ips, address, *a, **kw))
+        else:
+            self._create_connection = socket.create_connection
+
+
+class _PinnedHTTPConnection(_PinnedMixin, http.client.HTTPConnection):
+    """HTTP connection to a specific address, not to whatever DNS says now."""
+
+    def __init__(self, host, port=None, *, pinned_ip=None, **kw):
+        super().__init__(host, port, **kw)
+        self._pin(pinned_ip)
+
+
+class _PinnedHTTPSConnection(_PinnedMixin, http.client.HTTPSConnection):
+    """HTTPS to a pinned address, with SNI/cert validation for the real host.
+
+    The certificate is still checked against the hostname, so pinning the
+    address does not weaken TLS -- it only stops the SECOND resolution from
+    pointing somewhere new.
+    """
+
+    def __init__(self, host, port=None, *, pinned_ip=None, **kw):
+        super().__init__(host, port, **kw)
+        self._pin(pinned_ip)
+
+    def connect(self):
+        # Mirror http.client.HTTPSConnection.connect(): let the base class do
+        # the socket work (it owns _tunnel_*, timeout and the tunnel-aware
+        # dial), then wrap with SNI. Doing the wrap by hand skipped that and
+        # failed against real hosts with an EOF from the TLS layer.
+        http.client.HTTPConnection.connect(self)
+        if self._tunnel_host:
+            server_hostname = self._tunnel_host
+        else:
+            server_hostname = self.host
+        self.sock = self._context.wrap_socket(self.sock,
+                                              server_hostname=server_hostname)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, pinned_ip):
+        super().__init__()
+        self._pinned_ip = pinned_ip
+
+    def http_open(self, req):
+        return self.do_open(
+            lambda host, **kw: _PinnedHTTPConnection(host, pinned_ip=self._pinned_ip, **kw),
+            req)
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, pinned_ip):
+        super().__init__()
+        self._pinned_ip = pinned_ip
+
+    def https_open(self, req):
+        return self.do_open(
+            lambda host, **kw: _PinnedHTTPSConnection(host, pinned_ip=self._pinned_ip, **kw),
+            req, context=self._context)
+
+
 def _fetch_once(url: str) -> tuple[int, dict, bytes, str | None]:
     req = urllib.request.Request(url, headers={
         "User-Agent": "NOVA-AURA/1.0 (confined browser; text mode)",
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5",
         "Accept-Language": "en",
     })
-    opener = urllib.request.build_opener(_NoRedirect())
+    # Resolve now, connect to exactly this. See _resolve_public().
+    # If the vetted list is empty there is nothing safe to dial, so refuse
+    # rather than fall back to letting urllib resolve the name again (which is
+    # the exact hole this exists to close).
+    pinned = [sock[0] for _, sock in _resolve_public(url)]
+    if not pinned:
+        raise Refused(f"{urllib.parse.urlsplit(url).hostname} has no vetted address.")
+    opener = urllib.request.build_opener(
+        _NoRedirect(), _PinnedHTTPHandler(pinned), _PinnedHTTPSHandler(pinned))
     try:
         with opener.open(req, timeout=FETCH_TIMEOUT) as r:
             body = r.read(MAX_TEXT_BYTES + 1)

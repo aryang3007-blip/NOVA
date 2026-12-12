@@ -35,7 +35,7 @@ import datetime
 # The builders are optional; report per-format rather than failing at import.
 try:
     from pptx import Presentation
-    from pptx.util import Inches, Pt
+    from pptx.util import Inches
     from pptx.dml.color import RGBColor
     HAS_PPTX = True
 except Exception:                                  # pragma: no cover
@@ -220,7 +220,7 @@ def _rgb(t):
 
 def _add_rect(slide, x, y, w, h, fill, line=None):
     from pptx.enum.shapes import MSO_SHAPE
-    from pptx.util import Inches
+    from pptx.util import Inches, Pt
     sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     sh.fill.solid()
     sh.fill.fore_color.rgb = _rgb(fill)
@@ -287,7 +287,6 @@ def _slide_bg(slide, bg):
 
 def _header(slide, title, t, number=None, total=None, deck=""):
     """Title + accent rule + footer; used by all content-kind layouts."""
-    from pptx.util import Pt
     from pptx.enum.text import PP_ALIGN
     _add_text(slide, 0.55, 0.32, 11.5, 0.9, title, size=27, color=t["ink"],
               bold=True, font=FONT_HEAD)

@@ -381,7 +381,6 @@ def _looks_like_noun_phrase(fragment: str) -> bool:
     # continuation either: "the wumpus flurbles" should not be folded.
     known = _CONTINUATION_HEADS | set(_ROOMS) | {"in", "on", "at", "to", "of",
                                                  "up", "down", "off", "over"}
-    unknown = [w for w in words if w not in known and not w.isdigit()]
     # Two or more consecutive unknown words means a different sentence.
     run = 0
     for w in words:
@@ -532,7 +531,6 @@ def parse(text: str, session: bool = True) -> dict:
 
     with _lock:
         state = dict(_session)
-        age = time.time() - (state["at"] or 0)
 
     # ── a follow-up answers the previous question, if there is one ──────
     follow = None

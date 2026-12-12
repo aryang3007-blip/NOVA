@@ -18,3 +18,9 @@ dist/
 
 # IDE
 .vscode/
+
+# Agent/tooling artefacts — a session diff dropped at the repo root is not
+# source. 243 KB of .patch was committed by accident in 2a7f4f3 and tracked
+# for several releases; it is not referenced by anything.
+*.patch
+*.patch.orig

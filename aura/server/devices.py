@@ -36,7 +36,6 @@ database", and it is stated plainly rather than hidden.
 @module devices
 """
 
-import json
 import secrets
 import threading
 import time
@@ -140,7 +139,7 @@ def _load_saved_devices():
                 pass
         if saved:
             print(f"[DEVICES] Restored {len(saved)} paired companion device(s) from SQLite.", flush=True)
-    except Exception as e:
+    except Exception:
         pass
 
 # Initialize on import
@@ -664,7 +663,6 @@ def policy_status(device_id=None):
             d = _devices.get(device_id)
             if not d:
                 return {"ok": False, "message": f"{device_id} is not paired."}
-            p = _policy.get(device_id, {"allow": set(), "deny": set()})
             return {"ok": True, "devices": [_public(d)]}
         return {"ok": True, "devices": [_public(d) for d in _devices.values()],
                 "count": len(_devices)}

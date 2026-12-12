@@ -611,8 +611,10 @@ try {
       <!-- AI -->
       <div class="tabpane active" data-tab="ai">
         <p class="note">
-          AURA has <strong>no backend</strong>. Keys are stored only in this browser's
-          localStorage and sent directly from your machine to the provider you choose.
+          AURA runs as a local app: the page and the server are both on your machine,
+          and there is no telemetry. Keys are stored in this browser and mirrored into
+          a local encrypted vault file on the same machine (so a new browser profile
+          can pick them up) — they are never sent anywhere except the provider you chose.
           With no key, the offline <em>Local Core</em> runs — real logic, limited knowledge.
         </p>
 

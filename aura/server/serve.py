@@ -744,6 +744,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             data["ok"] = True
             data["actionsEnabled"] = ALLOW_ACTIONS
             data["os"] = (bridge.SYSTEM if bridge else None)
+            # When the assertion count was actually measured, so /dev can tell
+            # a verified number from one carried over from an older release.
+            try:
+                with open(os.path.join(ROOT, "STATUS.json"), "r", encoding="utf-8") as f:
+                    data["assertionsGenerated"] = (json.load(f) or {}).get("generated")
+            except Exception:
+                data["assertionsGenerated"] = None
             if ollama_proxy:
                 st = ollama_proxy.status(OLLAMA_BASE, with_capabilities=False)
                 data["ollama"] = {"running": st.get("running", False),
@@ -1595,7 +1602,6 @@ def _get_uptime_str():
     return f"{hours}h {minutes:02d}m {seconds:02d}s"
 
 def _get_cli_model_info():
-    global _CLI_MODEL
     if _CLI_API_PROVIDER:
         meta = CLI_API_PROVIDERS.get(_CLI_API_PROVIDER, {})
         model_name = _CLI_API_MODEL or meta.get("default_model", "?")
@@ -1642,7 +1648,6 @@ def _render_cli_banner():
     cyan = lambda t: c(36, t)
     green = lambda t: c(32, t)
     magenta = lambda t: c(35, t)
-    yellow = lambda t: c(33, t)
     white = lambda t: c(37, t)
     dim = lambda t: c(90, t)
     bold = lambda t: c(1, t)
@@ -1832,6 +1837,17 @@ def _cli_pick_entry(entries, choice):
     return entries[n - 1] if 1 <= n <= len(entries) else None
 
 
+def reset_ollama_model():
+    """Clear the pinned Ollama model so the CLI goes back to auto-selection.
+
+    One function rather than a bare assignment in two places: the previous
+    version of this reset was written inside _cli_model_menu() WITHOUT a
+    `global`, which silently did nothing while reporting success.
+    """
+    global _CLI_MODEL
+    _CLI_MODEL = ""
+
+
 def _cli_model_menu():
     """Interactive /model picker: [1..5] API providers, [6] Ollama, [7] auto."""
     entries = _cli_menu_entries()
@@ -1861,7 +1877,7 @@ def _cli_model_menu():
         say(c(32, f"  ◈ CLI now chats via {e['label']} ({e['model']})"))
     elif e["id"] == "ollama-auto":
         _cli_set_api("", "")
-        _CLI_MODEL = ""
+        reset_ollama_model()
         say(c(32, "  CLI back to Ollama auto."))
     else:
         _cli_set_api("", "")
@@ -2782,7 +2798,6 @@ def _cli_doc_spec(kind, topic, slides=0, audience="", details="", complete_fn=No
 
 
 def _cli_chat(text):
-    global _CLI_MODEL
     messages = [
         {"role": "system", "content": "You are AURA, a concise AI assistant in a terminal CLI. Keep answers short and direct. Use plain text, avoid markdown except for code blocks."},
         {"role": "user", "content": text},
@@ -2886,7 +2901,6 @@ def _phone_cli(arg=""):
 
 
 def _terminal_repl_loop():
-    global _CLI_MODEL
     import time
     time.sleep(0.5)
     while True:
@@ -3123,7 +3137,7 @@ def _terminal_repl_loop():
                         _cli_show_ollama_models(arg)
                     elif lowarg == "auto":
                         _cli_set_api("", "")
-                        _CLI_MODEL = ""
+                        reset_ollama_model()
                         say(c(32, f"  CLI set to Ollama auto. Active: {_cli_active_backend()['label']}"))
                     elif ":" in lowarg or lowarg in CLI_API_PROVIDERS or lowarg.split(":")[0] in CLI_API_PROVIDERS:
                         pid = lowarg.split(":")[0]

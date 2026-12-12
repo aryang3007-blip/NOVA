@@ -154,7 +154,6 @@ def _search_then(slide, req, vtype, opts, outdir, sfn, dfn):
     found = sfn(q, preference=pref,
                 kind="photo" if vtype == "photo" else "reference")
     results = (found or {}).get("results") or []
-    notes = (found or {}).get("notes") or []
     if not results:
         return None, (found or {}).get("message") or "no results"
     from . import image_sources as src

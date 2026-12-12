@@ -74,6 +74,14 @@ const PAGE_DEFS = [
     nouns: '(?:voice(?:\\s+(?:console|page|routines?))?|routines?(?:\\s+page)?)' },
   { page: '/dev', label: 'Developer page', flag: 'page.dev',
     nouns: '(?:dev|developer)(?:\\s+(?:console|page|tools))?' },
+  // /chat and /ecosystem were the only dock pages missing from this list, so
+  // "open the chat" and "open the ecosystem" fell through to the generic
+  // "/open X" catch and tried to launch a desktop application. Every other
+  // page had a voice entry; these two were discoverable only by clicking.
+  { page: '/chat', label: 'Chat page', flag: null,
+    nouns: '(?:chat|conversation)(?:\\s+(?:page|window|view))?' },
+  { page: '/ecosystem', label: 'Ecosystem', flag: null,
+    nouns: '(?:ecosystem|devices?)(?:\\s+(?:page|view))?' },
   { page: '/', label: 'Home', flag: null,
     nouns: '(?:home(?:\\s+page)?|main\\s+page)' },
 ];

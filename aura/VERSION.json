@@ -2,7 +2,7 @@
   "version": "1.20.0",
   "codename": "Studio & Voice",
   "date": "2026-12-03",
-  "assertions": 4839,
+  "assertions": 4896,
   "phase": 1,
   "releases": [
     {
@@ -11,6 +11,38 @@
       "date": "2026-12-03",
       "headline": "Two new surfaces, and both of them are built around the same rule: show what was actually produced, and name what was not. The Video Studio boards a video, previews it frame by frame, and records it through the browser's own encoder — while saying plainly that the soundtrack is silent and that MP4 needs ffmpeg, which this machine does not have. The Voice console shows every utterance as the actions it resolved to, before anything runs, and holds risky ones behind a spoken yes.",
       "changes": [
+        {
+          "kind": "fix",
+          "text": "**The CLI /model picker lied.** Choosing *auto* ran `_CLI_MODEL = \"\"` with no `global` statement, so Python created a throw-away local and the pinned model stayed pinned — while the menu printed *CLI back to Ollama auto*. pyflakes reported it as an unused local, which is how a correctness bug hides behind a style warning. The reset now lives in `reset_ollama_model()`, which declares its global and is used by both call sites."
+        },
+        {
+          "kind": "fix",
+          "text": "**Two false security claims.** `index.html`, `README.md`, `js/ai/guide.js`, `js/core/config.js` and `js/ui/setup.js` all told the user that AURA *has no backend* and that keys are stored *only in this browser*. `config.js` `setKey()` has been mirroring every key into the server-side encrypted vault for several releases — verified end-to-end (POST accepted, file written, readable back). The vault is real and worth keeping; the copy was simply wrong. All five sites now describe a local app with a local encrypted vault that never sends keys anywhere but the chosen provider, and a test compares the wording to the behaviour so it cannot drift again."
+        },
+        {
+          "kind": "security",
+          "text": "**Credential previews leaked seven characters per key.** `/api/db/vault` and `/api/db/vault/profiles` returned `f\"{key[:3]}...{key[-4:]}\"` — a real key appeared as `gsk...a1b2`, enough to confirm a leaked key against a live account. Both now return a fixed-width mask containing no characters from the key. Length is kept, because *that key is 9 characters, you probably cut it off* is the only diagnostic value and length is not key material. `db.html` shows the length instead of a fake preview."
+        },
+        {
+          "kind": "security",
+          "text": "**DNS rebinding in the confined browser.** The gate called `getaddrinfo()` to decide whether a host was public, then handed the *hostname* to urllib, which resolved it a second time. Between the two lookups a hostile record could answer *public* and then *127.0.0.1*. `_resolve_public()` now resolves once and the transport dials exactly what was vetted, keeping the hostname for the `Host:` header and for TLS SNI so certificate validation is unchanged. Dual-stack hosts are dialled across all vetted addresses, so *localhost* reaches an IPv4-only server."
+        },
+        {
+          "kind": "fix",
+          "text": "**`/dev` published an assertion count nobody measured.** The card rendered `VERSION.json.assertions` verbatim; it said 4839 while the battery actually ran 4857. `tests/write-status.py` now writes that number from the run itself — and only that field, so release notes and codenames cannot be clobbered by a test run. `/dev` also shows a warning instead of green when the count predates the release."
+        },
+        {
+          "kind": "fix",
+          "text": "**`/chat` and `/ecosystem` had no voice route.** The dock is deliberately small — most pages are reached by saying *open the games* — and `PAGE_DEFS` is that navigation. These two were absent, so those phrases fell through to the desktop-app launcher. Both added, with a test asserting every sitemap page has a voice route or a documented exemption: `/` is handled by its own rule, `/phase0` is a static document, `/screen` has a richer prompt-carrying parser."
+        },
+        {
+          "kind": "fix",
+          "text": "`services/docgen/animations.py` reported `ok: true` with `applied: 0` for a file it could not read at all — its sibling function guards the same enumeration with *no slide parts found*. A caller cannot tell *I did nothing* from *there was nothing to do*, and now can. Separately, `pptx.util.Pt` was imported into a function that never used it, while the four functions that call `Pt()` had no import of their own."
+        },
+        {
+          "kind": "chore",
+          "text": "30 unused imports and 6 dead locals removed across `persistence/`, `services/` and `server/`. Four imports stay on purpose — they are capability probes (`ddgs`, `ctypes`) or a namespace import — and are marked `# noqa` with a reason rather than deleted. A 243 KB session `.patch` committed by accident in 2a7f4f3 is untracked, and `*.patch` added to `.gitignore`."
+        },
         {
           "kind": "fix",
           "text": "`/dev` sitemap listed only the pages it was built with. `/chat`, `/ecosystem`, `/studio`, `/voice` and `/forge` all had routes in `serve.py` and links in the dock, and all five were invisible on the one page whose job is to say what exists. `devtools.PAGES` is the sole input to `sitemap()` — nothing scans the router — so a page could be finished, flagged, tested and unreachable from `/dev` at the same time. All five are registered; the sitemap is 14 pages and every one of them answers 200."

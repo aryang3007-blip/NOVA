@@ -1,9 +1,11 @@
 /**
  * AURA :: Persistent Config
  * -------------------------
- * localStorage-backed settings. API keys never leave the browser — AURA has
- * no backend, so keys are sent directly from your machine to the provider
- * you chose. Includes a graceful in-memory fallback when localStorage is
+ * localStorage-backed settings. Keys never leave your machine, but they do
+ * not live only in the browser: setKey() also mirrors them into the local
+ * encrypted vault (persistence/vault.py) so a fresh browser profile can
+ * import them back. They are sent to the provider you chose and nowhere
+ * else. Includes a graceful in-memory fallback when localStorage is
  * blocked (e.g. sandboxed iframe), so the app never hard-crashes.
  */
 

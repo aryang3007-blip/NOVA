@@ -186,7 +186,10 @@ open spotify         next song           take a screenshot
 
 ⚠️ **One exception:** Chrome's Web Speech API sends audio to Google's servers. That's the browser's implementation, not AURA's — there is no local speech recognition available in-browser.
 
-AURA has no backend of its own and no telemetry.
+AURA runs as a local app — a static UI plus a small loopback server on your own
+machine — and collects no telemetry. API keys are stored in the browser and
+mirrored into a local encrypted vault file so a new browser profile can reuse them;
+they are never sent anywhere except the provider you chose.
 
 ---
 

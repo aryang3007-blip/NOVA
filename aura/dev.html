@@ -249,7 +249,13 @@ fetch('/api/version', { cache: 'no-store' })
     const ol = d.ollama || {};
     document.getElementById('status').innerHTML =
         card('RELEASED', d.date || '—')
-      + card('ASSERTIONS', d.assertions ?? '—', 'ok')
+      // The assertion count is the last battery run's PASS total. If the
+      // release was cut before the battery last ran, the number is stale --
+      // say so rather than showing it in the same reassuring green as a
+      // freshly verified count.
+      + card('ASSERTIONS', d.assertions ?? '—',
+             (d.date && d.assertionsGenerated && d.date >= d.assertionsGenerated.slice(0, 10))
+               ? 'ok' : 'warn')
       + card('PLATFORM', d.os || 'unknown')
       + card('DESKTOP ACTIONS', d.actionsEnabled ? 'ENABLED' : 'disabled',
              d.actionsEnabled ? 'ok' : 'warn')

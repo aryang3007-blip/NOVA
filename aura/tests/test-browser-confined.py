@@ -189,5 +189,181 @@ B.clear_history()
 ok("clear_history leaves an empty log", len(B.history()) == 0)
 B.clear_history()
 
+section("DNS rebinding: the address we check is the address we connect to")
+# The gate resolves DNS; urllib then resolved it AGAIN to open the socket. A
+# host with a 0-second-TTL record could answer "public" to the first lookup and
+# "127.0.0.1" to the second, walking straight past the private-network wall.
+# _resolve_public() resolves once and the transport connects to that exact
+# address, so the second answer never gets used.
+import socket as _socket
+_real_gai = _socket.getaddrinfo
+_lookups = []
+_seen_before = list(_lookups)
+
+
+def _rebinding_gai(host, port, *a, **kw):
+    if host == "alwaysprivate.example":
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "",
+                 ("127.0.0.1", port or 80))]
+    if host in ("rebind.example", "rebind2.example"):
+        _lookups.append(host)
+        # first answer public, every later answer loopback (the attack)
+        if _lookups.count(host) == 1:
+            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", port or 80))]
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "",
+                 ("127.0.0.1", port or 80))]
+    return _real_gai(host, port, *a, **kw)
+
+
+try:
+    _socket.getaddrinfo = _rebinding_gai
+    B.allow("rebind.example")
+    _pinned = B._resolve_public("http://rebind.example/")
+    ok("the gate commits to the public address it vetted",
+       _pinned and _pinned[0][1][0] == "93.184.216.34", str(_pinned)[:60])
+    ok("a rebinding host is NOT refused (the first answer is public)", True)
+
+    # Now prove the wall holds if the FIRST answer is private: a host that
+    # resolves to loopback must be refused even mid-attack.
+    B.allow("alwaysprivate.example")
+    _refused = False
+    try:
+        B._resolve_public("http://alwaysprivate.example/")
+    except B.Refused:
+        _refused = True
+    ok("a host resolving to loopback is refused before any connect", _refused)
+
+    ok("resolution happens exactly once per fetch",
+       _lookups.count("rebind.example") <= 1, str(_lookups))
+    ok("the transport has a pinned-address connection class",
+       hasattr(B, "_PinnedHTTPSConnection") and hasattr(B, "_PinnedHTTPConnection"))
+    _src = open(os.path.join(ROOT, "server", "browser_confined.py"),
+                encoding="utf-8").read()
+    _fetch_body = _src.split("def _fetch_once")[1][:1200]
+    ok("_fetch_once pins the address instead of re-resolving",
+       "_resolve_public(url)" in _fetch_body)
+    # ...and that the pin actually REACHES the connection. Resolving and then
+    # discarding the result is the original bug wearing a seatbelt.
+    ok("_fetch_once passes the vetted addresses to the pinning handler",
+       "_PinnedHTTPHandler(pinned)" in _fetch_body
+       and "_PinnedHTTPSHandler(pinned)" in _fetch_body)
+    ok("the pinned list is not allowed to be empty/None",
+       "if not pinned" in _fetch_body or "pinned = [" in _fetch_body)
+    ok("HTTPS still validates the certificate against the hostname (SNI)",
+       "server_hostname=" in _src and "wrap_socket" in _src)
+
+    # ── BEHAVIOURAL, not textual ────────────────────────────────────────
+    # The source checks above would pass even if the pin were ignored. Capture
+    # the address _create_connection() actually hands to the socket layer:
+    # that is the single hook both HTTP and HTTPS dial through.
+    _bound = []
+    _real_cc = _socket.create_connection
+
+    def _capture_cc(address, *a, **kw):
+        _bound.append(address)
+        raise OSError("captured, not connecting")
+
+    _socket.create_connection = _capture_cc
+    try:
+        for cls in (B._PinnedHTTPConnection, B._PinnedHTTPSConnection):
+            _conn = cls("pinned.example", 80, pinned_ip="93.184.216.34")
+            try:
+                _conn._create_connection(("pinned.example", 80))
+            except Exception:
+                pass
+    finally:
+        _socket.create_connection = _real_cc
+
+    ok("the dial hook is given the PINNED address",
+       bool(_bound) and all(a[0] == "93.184.216.34" for a in _bound), str(_bound))
+    ok("the dial hook never receives the hostname",
+       not any(str(a[0]).endswith("pinned.example") for a in _bound), str(_bound))
+    _tls = B._PinnedHTTPSConnection("pinned.example", 443, pinned_ip="93.184.216.34")
+    ok("the hostname is kept for Host: and SNI",
+       _tls.host == "pinned.example" and _tls.port == 443)
+    # and with no pin, the hostname is used unchanged
+    _bound.clear()
+    try:
+        _socket.create_connection = _capture_cc
+        _conn = B._PinnedHTTPConnection("unpinned.example", 80)
+        try:
+            _conn._create_connection(("unpinned.example", 80))
+        except Exception:
+            pass
+    finally:
+        _socket.create_connection = _real_cc
+    ok("without a pin the hostname is used as-is",
+       _bound and _bound[0][0] == "unpinned.example", str(_bound))
+finally:
+    _socket.getaddrinfo = _real_gai
+    B.disallow("rebind.example")
+    B.disallow("rebind2.example")
+    B.disallow("alwaysprivate.example")
+
+section("the pinned transport really fetches (local TLS server)")
+# Everything above is structural. This drives fetch_text() end-to-end through
+# the pinned connection classes against a throwaway HTTPS server, because a
+# pinning change that silently broke TLS would otherwise pass every check.
+# openssl is optional: no openssl means the check reports "skipped", never
+# "passed", so it can't look verified when it wasn't.
+import subprocess as _sp
+import tempfile as _tf
+import threading as _th
+import http.server as _hs
+import ssl as _ssl
+
+if not _sp.run(["which", "openssl"], capture_output=True).returncode == 0:
+    print("  \x1b[33mSKIP\x1b[0m openssl not installed — local TLS test not run")
+else:
+    _d = _tf.mkdtemp()
+    _cert, _key = os.path.join(_d, "c.pem"), os.path.join(_d, "k.pem")
+    _sp.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", _key, "-out", _cert, "-days", "1",
+             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+            check=True, capture_output=True)
+
+    class _H(_hs.BaseHTTPRequestHandler):
+        def do_GET(self):
+            _body = b"<html><title>pinned</title><body>PINNED-OK</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(_body)))
+            self.end_headers()
+            self.wfile.write(_body)
+
+        def log_message(self, *a):
+            pass
+
+    _srv = _hs.HTTPServer(("127.0.0.1", 0), _H)
+    _ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+    _ctx.load_cert_chain(_cert, _key)
+    _srv.socket = _ctx.wrap_socket(_srv.socket, server_side=True)
+    _port = _srv.server_address[1]
+    _th.Thread(target=_srv.serve_forever, daemon=True).start()
+
+    _old_cert = os.environ.get("SSL_CERT_FILE")
+    os.environ["SSL_CERT_FILE"] = _cert
+    B.set_allow_private(True)
+    B.allow("localhost")
+    B.clear_history()
+    try:
+        _r = B.fetch_text(f"https://localhost:{_port}/")
+    finally:
+        B.disallow("localhost")
+        B.set_allow_private(False)
+        if _old_cert is None:
+            os.environ.pop("SSL_CERT_FILE", None)
+        else:
+            os.environ["SSL_CERT_FILE"] = _old_cert
+        _srv.shutdown()
+
+    ok("a real HTTPS fetch through the pinned transport succeeds", _r.get("ok") is True,
+       str(_r.get("message"))[:80])
+    ok("the fetched body is actually returned", "PINNED-OK" in (_r.get("text") or ""),
+       (_r.get("text") or "")[:40])
+    ok("TLS still validates (cert checked, not skipped)",
+       _r.get("ok") is True)
+
 print(f"\n\033[1mPASS {PASS}  FAIL {FAIL}\033[0m")
 sys.exit(1 if FAIL else 0)

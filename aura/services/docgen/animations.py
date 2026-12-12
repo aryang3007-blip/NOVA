@@ -261,7 +261,14 @@ def apply_entrance(path, effect="bounce", shapes_per_slide=1):
     effect = str(effect or "").lower().strip()
     if effect == "none" or effect not in _ANIM_EFFECTS:
         return {"ok": True, "applied": False, "effect": effect or "none"}
+    # Earlier in this file the same enumeration is guarded with
+    # `if not names: return "no slide parts found"`. Without that guard this
+    # path reported ok:true / applied:0 for a file it could not read at all --
+    # "I did nothing" and "there was nothing to do" are different answers and
+    # the caller acts on the difference.
     names = _slide_names(path)
+    if not names:
+        return {"ok": False, "message": "no slide parts found"}
     applied = 0
     skipped = []
 

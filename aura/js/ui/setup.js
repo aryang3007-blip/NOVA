@@ -107,7 +107,7 @@ export class SetupWizard {
             <h3>Use an API key</h3>
             <span class="setup-badge">CLOUD</span>
           </div>
-          <p class="setup-note">Strongest reasoning. Key is stored only in this browser.</p>
+          <p class="setup-note">Strongest reasoning. The key is kept in this browser and mirrored into your machine's local encrypted vault — never sent anywhere but the provider.</p>
           <div class="setup-body">
             <label class="field">
               <span>Provider</span>

@@ -10,7 +10,7 @@ No secrets, no tokens, no prompt content — only counts.
 
 import json
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from ..db import db_manager
 

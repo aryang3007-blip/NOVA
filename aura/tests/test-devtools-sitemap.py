@@ -111,6 +111,32 @@ try:
 except Exception as e:  # noqa: BLE001
     ok("feature flags are importable", False, str(e))
 
+# ── voice navigation: every page needs a way in ─────────────────────────
+# The dock is deliberately small (pages live behind voice navigation -- "open
+# the games"), so PAGE_DEFS in command-interpreter.js IS the navigation for
+# most of the site. A page missing from it is reachable only by typing a URL.
+# /chat and /ecosystem were exactly that.
+section("voice navigation covers every page")
+_CID = os.path.join(ROOT, "js", "voice", "command-interpreter.js")
+_cid_src = open(_CID, encoding="utf-8").read()
+import re as _re
+_nav = set(_re.findall(r"page:\s*'(/[a-z0-9]*)'", _cid_src))
+# Deliberate omissions, each with a reason:
+#   /      -- "home" is handled by its own bare-word rule above PAGE_DEFS
+#   /phase0 -- a static history document, linked from docs, not a workspace
+#   /screen -- has its own richer parser because it can carry a prompt
+VOCAL_EXEMPT = {"/", "/phase0", "/screen"}
+_unlisted = sorted(listed - _nav - VOCAL_EXEMPT)
+ok("every sitemap page has a voice route (or a documented exemption)",
+   not _unlisted, "unreachable by voice: " + ", ".join(_unlisted))
+ok("chat and ecosystem are voiced", {"/chat", "/ecosystem"} <= _nav, str(sorted(_nav)))
+ok("voice nav invents no page that does not exist",
+   not sorted(_nav - listed - {"/dev"}),
+   "extra: " + ", ".join(sorted(_nav - listed - {"/dev"})))
+ok("/screen keeps its own prompt-carrying parser",
+   "/screen" not in _nav and "parseLiveNav" in open(
+       os.path.join(ROOT, "js", "voice", "command-interpreter.js"), encoding="utf-8").read())
+
 # ── the dev page must actually render the sitemap ───────────────────────
 section("dev.html consumes the sitemap")
 dev = open(os.path.join(ROOT, "dev.html"), encoding="utf-8").read()
@@ -148,6 +174,19 @@ ok("/api/version serves VERSION.json as-is",
    '"/api/version"' in src and "VERSION.json" in src)
 ok("/api/version does not slice the release list",
    not re.search(r'data\["releases"\]\s*=\s*.*\[\s*:\s*\d', src))
+# /dev shows VERSION.json.assertions in a card headed ASSERTIONS, so that
+# number is a published claim. It had drifted (4839 shown while the battery ran
+# 4857). write-status.py now owns it; this asserts the two agree, so a hand
+# edit or a skipped battery run is visible instead of quietly published.
+try:
+    _st = json.load(open(os.path.join(ROOT, "STATUS.json"), encoding="utf-8"))
+    _pub = _ver.get("assertions")
+    _act = (_st.get("asserts") or {}).get("pass")
+    ok("VERSION.json assertions matches the last battery run",
+       _pub == _act, f"published {_pub}, battery {_act}")
+except Exception as _e:  # noqa: BLE001
+    ok("STATUS.json is readable", False, str(_e))
+
 ok("dev.html renders the release list",
    'id="releases"' in dev and "d.releases" in dev)
 ok("dev.html renders change items", "r.changes" in dev)

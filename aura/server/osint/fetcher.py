@@ -94,7 +94,10 @@ def fetch_one(source, target, target_type, ctx):
     """Run one source. Returns {"ok", ...} — never raises."""
     from persistence.repositories import osint_repo
     sid = source.get("id")
-    run_id = (ctx or {}).get("run_id")
+    # Unused today. Kept as a named placeholder so the next caller that needs
+    # to attribute a fetch to a run has the shape already spelled out; the
+    # underscore keeps pyflakes honest about it being deliberate.
+    _run_id = (ctx or {}).get("run_id")
     ttl_days = int(source.get("ttl_cache_days") or 0)
     key = cache_key(sid, target_type, target)
 

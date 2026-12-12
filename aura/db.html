@@ -112,7 +112,7 @@
 
 <div class="card"><h2>Vault slots</h2>
   <div id="vault" class="muted">loading…</div>
-  <div class="muted" style="margin-top:6px">Keys are encrypted; only existence + preview are shown.
+  <div class="muted" style="margin-top:6px">Keys are encrypted; only their existence and length are shown — never any part of the key.
   Add/change keys in Settings → KEYS &amp; SPEND or the PPT Builder.</div>
 </div>
 
@@ -328,10 +328,10 @@ async function refreshVault() {
   const provs = s.providers || {};
   const keys = Object.keys(provs);
   $("vault").innerHTML = keys.length
-    ? `<table><tr><th>slot</th><th>state</th><th>preview</th></tr>` +
+    ? `<table><tr><th>slot</th><th>state</th><th>length</th></tr>` +
       keys.map((k) => `<tr><td><code>${esc(k)}</code></td>
         <td><span class="tag ok">SET</span></td>
-        <td class="muted">${esc(provs[k]?.preview || "••••")}</td></tr>`).join("") + "</table>"
+        <td class="muted">${esc(provs[k]?.keyLength ?? "—")} chars</td></tr>`).join("") + "</table>"
     : '<span class="muted">no keys stored in the vault</span>';
 }
 

@@ -20,7 +20,7 @@ validation and the honest report.
 
 import os
 
-from ..registry import defaults as manifest_defaults, feature as manifest_feature
+from ..registry import defaults as manifest_defaults
 from . import animations as animations_mod
 from . import builder as builder_mod
 from . import images as images_mod

@@ -260,7 +260,7 @@ Ask *"what do you see"* any time for a description.
 • Live-data lookups (weather, news, prices) hit public APIs. \`/offline on\` disables all of them.
 • ⚠ **Speech recognition:** Chrome's Web Speech API sends audio to Google's servers. That's the browser's implementation, not mine — there is no local speech recognition available in-browser.
 
-AURA has no backend of its own and no telemetry. Nothing is collected about you.`,
+AURA runs entirely on your machine: the page and the local server are both yours, and there is no telemetry. Keys live in this browser and are mirrored into a local encrypted vault file on the same machine, so a fresh browser profile can pick them up — they are never sent anywhere except the provider you chose.`,
   },
 
   /* ── commands ────────────────────────────────────────────────────── */

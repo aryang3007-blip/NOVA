@@ -6,7 +6,7 @@ Manages non-secret user settings and system configuration.
 
 import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 from ..db import db_manager
 
 
