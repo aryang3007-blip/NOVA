@@ -167,6 +167,7 @@ def _nasa(query, limit=4):
 def _general(query, limit=6):
     """ddgs image search — the same package AURA's websearch module already
     depends on (no second search system, no API key)."""
+    from ddgs import DDGS  # local: optional dependency, absent on some hosts
     out = []
     with DDGS() as d:
         for r in list(d.images(query, max_results=limit))[:limit]:
@@ -284,6 +285,10 @@ def download(url, outdir, max_bytes=MAX_BYTES, timeout=FETCH_TIMEOUT,
                 break
         if kind is None:
             return None, "not a recognised image format", {}
+        # _image_px_bytes is defined in THIS module (line ~306) -- the old
+        # `from .builder import _image_px` here was dead: it imported a
+        # different function than the one called, and builder's version takes
+        # a path rather than bytes.
         w, h = _image_px_bytes(data)
         if w and h and (w < min_dim or h < min_dim):
             return None, f"image too small ({w}x{h})", {}

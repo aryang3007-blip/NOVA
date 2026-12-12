@@ -2,7 +2,7 @@
   "version": "1.20.0",
   "codename": "Studio & Voice",
   "date": "2026-12-03",
-  "assertions": 4896,
+  "assertions": 4898,
   "phase": 1,
   "releases": [
     {
@@ -11,6 +11,14 @@
       "date": "2026-12-03",
       "headline": "Two new surfaces, and both of them are built around the same rule: show what was actually produced, and name what was not. The Video Studio boards a video, previews it frame by frame, and records it through the browser's own encoder — while saying plainly that the soundtrack is silent and that MP4 needs ffmpeg, which this machine does not have. The Voice console shows every utterance as the actions it resolved to, before anything runs, and holds risky ones behind a spoken yes.",
       "changes": [
+        {
+          "kind": "fix",
+          "text": "**A cleanup pass that broke two working features.** Removing unused imports took out two *function-local* imports that were genuinely used: `from ddgs import DDGS` inside `_general()` (image search raised `NameError`) and a stale image-size helper import. pyflakes called both unused; the ddgs one was a genuine causal miss and it is now restored with a comment. The second turned out to be dead in a subtler way — it imported `_image_px` while calling `_image_px_bytes`, which lives in the same module."
+        },
+        {
+          "kind": "test",
+          "text": "`test-features.py` now walks every application module's function scopes and fails on any name read where nothing binds it — module, enclosing closure or local. That is what would have caught the breakage above: every suite still passed while `_general()` raised `NameError`, because nothing called it. Scope-aware on purpose; a module-wide name set misses the case entirely, since `DDGS` *was* bound elsewhere in the file."
+        },
         {
           "kind": "fix",
           "text": "**The CLI /model picker lied.** Choosing *auto* ran `_CLI_MODEL = \"\"` with no `global` statement, so Python created a throw-away local and the pinned model stayed pinned — while the menu printed *CLI back to Ollama auto*. pyflakes reported it as an unused local, which is how a correctness bug hides behind a style warning. The reset now lives in `reset_ollama_model()`, which declares its global and is used by both call sites."

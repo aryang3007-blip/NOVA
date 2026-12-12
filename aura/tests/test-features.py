@@ -1028,6 +1028,154 @@ ok("serve.py exposes dev endpoints",
    and '"/api/ollama/timeout"' in _serve_src)
 ok("serve.py feeds the recent ring",
    "record_hit" in _serve_src)
+# ── NO UNDEFINED NAMES (the cleanup-pass regression) ───────────────────
+# An unused-import sweep removed two FUNCTION-LOCAL imports that were used a
+# few lines below (`from ddgs import DDGS` inside _general). Every test still
+# passed; the feature raised NameError. This walks each module's own scopes and
+# fails on a name that is read in a scope where nothing binds it -- a cheap,
+# dependency-free substitute for a type checker.
+#
+# Scope-aware on purpose: a module-wide name set would have missed the original
+# bug, because DDGS WAS bound elsewhere in the file (inside another function's
+# probe). What matters is whether it is bound in the scope that reads it.
+try:
+    import ast as _ast
+    import builtins as _bi
+
+    _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    class _ScopeCheck(_ast.NodeVisitor):
+        """Collect, per function scope, names read but never bound there."""
+
+        def __init__(self):
+            self.problems = []
+
+        def _scan(self, fn, extra_bound=()):
+            bound = set(extra_bound)
+            reads = []
+            # local bindings inside this function body (not nested funcs)
+            for node in _ast.walk(fn):
+                if node is not fn and isinstance(
+                        node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                    bound.add(node.name)
+                    continue
+                if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                    for a in node.names:
+                        bound.add((a.asname or a.name).split(".")[0])
+                elif isinstance(node, _ast.Name):
+                    if isinstance(node.ctx, _ast.Store):
+                        bound.add(node.id)
+                    elif isinstance(node.ctx, _ast.Load):
+                        reads.append((node.id, node.lineno))
+                elif isinstance(node, _ast.arg):
+                    bound.add(node.arg)
+                elif isinstance(node, _ast.ExceptHandler) and node.name:
+                    bound.add(node.name)
+                elif isinstance(node, (_ast.Global, _ast.Nonlocal)):
+                    bound.update(node.names)
+            for name, line in reads:
+                if name in bound or hasattr(_bi, name):
+                    continue
+                self.problems.append((fn.name, name, line))
+
+    def _undefined_in(path):
+        try:
+            tree = _ast.parse(open(path, encoding="utf-8").read())
+        except SyntaxError:
+            return []
+        # module scope: imports, top-level defs, assignments
+        module_bound = set(dir(_bi)) | {"__file__", "__name__", "__doc__"}
+        # Walk the whole module, not just tree.body: `_HAS_PYAUTOGUI` and friends
+        # are bound inside a module-level try/except, and DEFAULT values are
+        # evaluated where the def sits. Anything assigned at module level --
+        # however deeply nested in an if/try -- is a module global by the time
+        # a function body runs.
+        def _module_level(node):
+            """True if this node executes in module scope (not inside a def)."""
+            return True
+
+        stack = list(tree.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                module_bound.add(node.name)
+                # defaults and decorators run in module scope; the body does not
+                for d in getattr(node, "decorator_list", []):
+                    stack.append(d)
+                _args = getattr(node, "args", None)   # ClassDef has none
+                if _args is not None:
+                    for d in list(getattr(_args, "defaults", [])) + \
+                            [x for x in getattr(_args, "kw_defaults", []) if x is not None]:
+                        stack.append(d)
+                continue
+            if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                for a in node.names:
+                    module_bound.add((a.asname or a.name).split(".")[0])
+            elif isinstance(node, _ast.Name) and isinstance(node.ctx, _ast.Store):
+                module_bound.add(node.id)
+            elif isinstance(node, _ast.ExceptHandler) and node.name:
+                module_bound.add(node.name)
+            elif isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                pass
+            for child in _ast.iter_child_nodes(node):
+                stack.append(child)
+        checker = _ScopeCheck()
+
+        def _scan_with_enclosing(fn, outer):
+            # Names bound in the enclosing function(s) are visible here too.
+            local = set(outer)
+            for node in _ast.walk(fn):
+                if node is not fn and isinstance(
+                        node, (_ast.FunctionDef, _ast.AsyncFunctionDef, _ast.ClassDef)):
+                    local.add(node.name)
+                    continue
+                if isinstance(node, (_ast.Import, _ast.ImportFrom)):
+                    for a in node.names:
+                        local.add((a.asname or a.name).split(".")[0])
+                elif isinstance(node, _ast.Name) and isinstance(node.ctx, _ast.Store):
+                    local.add(node.id)
+                elif isinstance(node, _ast.arg):
+                    local.add(node.arg)
+                elif isinstance(node, _ast.ExceptHandler) and node.name:
+                    local.add(node.name)
+                elif isinstance(node, (_ast.Global, _ast.Nonlocal)):
+                    local.update(node.names)
+            checker._scan(fn, module_bound | local)
+            for child in _ast.iter_child_nodes(fn):
+                for sub in _ast.walk(child):
+                    if isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        if sub in _ast.walk(child) and sub is not fn:
+                            pass
+            for child in fn.body:
+                for sub in _ast.walk(child):
+                    if isinstance(sub, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        _scan_with_enclosing(sub, module_bound | local)
+
+        for node in tree.body:
+            if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                _scan_with_enclosing(node, module_bound)
+        return sorted({f"{fn}:{name} (line {line})"
+                       for fn, name, line in checker.problems})
+
+    _bad = {}
+    for _d in ("server", "services", "persistence"):
+        for _root, _dirs, _files in os.walk(os.path.join(_ROOT_DIR, _d)):
+            _dirs[:] = [x for x in _dirs if x != "__pycache__"]
+            for _f in _files:
+                if _f.endswith(".py"):
+                    _p = os.path.join(_root, _f)
+                    _u = _undefined_in(_p)
+                    if _u:
+                        _bad[os.path.relpath(_p, _ROOT_DIR)] = _u
+    ok("no function reads a name it never binds (or imports)",
+       not _bad, str(sorted(_bad.items())[:3]))
+    ok("the undefined-name scan read a meaningful number of modules",
+       sum(1 for _d in ("server", "services", "persistence")
+           for _r, _dd, _ff in os.walk(os.path.join(_ROOT_DIR, _d))
+           for _x in _ff if _x.endswith(".py")) > 40)
+except Exception as _e:  # noqa: BLE001
+    ok("undefined-name scan is runnable", False, str(_e))
+
 # ── PRIVACY COPY MUST MATCH WHAT THE CODE DOES ─────────────────────────
 # config.js setKey() mirrors every key into the server-side vault, so the old
 # "no backend / keys stored only in this browser" wording was false. Copy that
