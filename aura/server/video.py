@@ -302,6 +302,136 @@ def storyboard(spec: dict) -> dict:
     }
 
 
+def fit(spec: dict, target_seconds=None, min_scene: float = 1.5) -> dict:
+    """Adjust a board so the narration fits, and say exactly what changed.
+
+    A parse that reports "4.2s too long" without offering a fix is only half a
+    feature. This is the other half: it either returns a board whose spoken
+    length fits its running time, or it refuses and says why.
+
+    Two levers, applied in that order:
+      1. LENGTHEN the shots that are too short. Cheapest change, and it does
+         not touch the words.
+      2. Distribute any remaining shortfall across every shot evenly.
+
+    It never shortens a shot below `min_scene` and never truncates narration —
+    cutting the user's words is a decision for the user, not for a duration
+    calculator. If the script cannot fit even after lengthening, it refuses.
+
+    Returns {ok, board, changed: [{index, from, to, reason}], message}.
+    """
+    base = storyboard(spec)
+    if not base.get("ok"):
+        return {"ok": False, "message": base.get("message", "That board could not be read."),
+                "changed": []}
+
+    # Belt and braces: storyboard() already builds fresh scene dicts, so the
+    # caller's spec is safe today. This copy keeps that true if _scene() ever
+    # starts reusing its input. It is defensive, not load-bearing — a mutation
+    # test cannot distinguish it, and pretending otherwise would be a lie.
+    board = json.loads(json.dumps(base))
+    scenes = board["scenes"]
+
+    if not any(sc["speech"] for sc in scenes):
+        return {"ok": True, "board": board, "changed": [],
+                "message": "Nothing is spoken in this board, so there is nothing to fit."}
+
+    min_scene = max(MIN_SCENE_SECONDS, float(min_scene or 1.5))
+    changed = []
+
+    # ── lever 1: lengthen the shots that cannot hold their own line ──
+    for i, sc in enumerate(scenes):
+        if not sc["speech"]:
+            continue
+        need = sc["spokenSeconds"] + 0.5          # a half-second to breathe
+        if need > sc["seconds"]:
+            new = max(min_scene, min(120.0, round(need, 1)))
+            if abs(new - sc["seconds"]) > 0.01:
+                changed.append({"index": i, "from": sc["seconds"], "to": new,
+                                "reason": f"the line needs {sc['spokenSeconds']}s"})
+                sc["seconds"] = new
+
+    # ── lever 2: spread any remaining shortfall evenly ──
+    def _spoken(b):
+        return sum(len(sc["speech"].split()) for sc in b["scenes"]) / 150 * 60
+
+    def _running(b):
+        return sum(sc["seconds"] for sc in b["scenes"]) - sum(sc["tail"] for sc in b["scenes"])
+
+    rebuild = lambda b: storyboard({**spec, "scenes": b["scenes"]})
+
+    # Re-derive timing after lever 1 so the totals are consistent.
+    board = rebuild(board)
+    if not board.get("ok"):
+        return {"ok": False, "message": board.get("message", "That board could not be read."),
+                "changed": changed}
+
+    shortfall = board["totals"]["spokenSeconds"] - board["totals"]["runningSeconds"]
+    if shortfall > 0.5:
+        # Add the shortfall plus a margin, split across every shot, then rebuild
+        # so the transition tails are accounted for again.
+        bump = (shortfall + 1.0) / max(1, len(board["scenes"]))
+        scenes2 = [dict(sc) for sc in board["scenes"]]
+        for sc in scenes2:
+            sc["seconds"] = round(min(120.0, max(min_scene, sc["seconds"] + bump)), 1)
+        board = storyboard({**spec, "scenes": scenes2})
+        if not board.get("ok"):
+            return {"ok": False, "message": board.get("message"), "changed": changed}
+        for i, sc in enumerate(board["scenes"]):
+            old = next((c for c in changed if c["index"] == i), None)
+            if not old:
+                changed.append({"index": i, "from": scenes[i]["seconds"],
+                                "to": sc["seconds"],
+                                "reason": "spread to cover the remaining narration"})
+
+        # One more pass: the bump may itself have introduced overruns on the
+        # longest lines. Lengthening is cheap; refusing is honest.
+        for i, sc in enumerate(board["scenes"]):
+            if sc["overrun"]:
+                target = round(sc["spokenSeconds"] + 0.5, 1)
+                if target <= 120.0:
+                    fixed = [dict(c) for c in board["scenes"]]
+                    fixed[i]["seconds"] = target
+                    board = storyboard({**spec, "scenes": fixed})
+                    existing = next((c for c in changed if c["index"] == i), None)
+                    if existing:
+                        existing["to"] = target
+                    else:
+                        changed.append({"index": i, "from": scenes[i]["seconds"],
+                                        "to": target, "reason": "still overran after spreading"})
+
+    over = board["totals"]["overruns"] or any(sc["overrun"] for sc in board["scenes"])
+    total = board["totals"]["seconds"]
+
+    if over:
+        return {"ok": False, "board": board, "changed": changed,
+                "message": (f"Still {board['totals']['spokenSeconds']}s of narration against "
+                            f"{board['totals']['runningSeconds']}s of pictures. "
+                            f"Shorten the script — lengthening every shot would push the "
+                            f"video past {MAX_SECONDS}s, and cutting your words is your "
+                            f"decision, not mine.")}
+    if total > MAX_SECONDS:
+        return {"ok": False, "board": board, "changed": changed,
+                "message": f"Fitting the narration would make the video {int(total)}s, "
+                           f"past the {MAX_SECONDS}s limit. Split it in two."}
+
+    if target_seconds:
+        try:
+            target_seconds = float(target_seconds)
+        except (TypeError, ValueError):
+            target_seconds = None
+    if target_seconds and abs(total - target_seconds) > 1.0:
+        return {"ok": True, "board": board, "changed": changed,
+                "message": (f"Every line now fits, but the board runs {total:.1f}s rather "
+                            f"than the {target_seconds:.0f}s you asked for. Lengthening is "
+                            f"the only lever that keeps your words intact.")}
+
+    return {"ok": True, "board": board, "changed": changed,
+            "message": (f"Fits: {board['totals']['spokenSeconds']}s spoken against "
+                        f"{board['totals']['runningSeconds']}s of pictures, "
+                        f"{len(changed)} shot(s) changed.")}
+
+
 def capabilities() -> dict:
     return {
         "styles": {k: {"label": v["label"], "note": v["note"]} for k, v in STYLES.items()},

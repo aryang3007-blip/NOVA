@@ -713,8 +713,60 @@ const addScene = (s) => { state.scenes.push(s); renderScenes(); };
 $('btn-add').addEventListener('click', () => addScene({ title: '', seconds: 5, transition: 'fade' }));
 $('btn-add-title').addEventListener('click', () =>
   addScene({ kind: 'title', title: '', seconds: 4, transition: 'fade' }));
+$('btn-add-stat').addEventListener('click', () =>
+  addScene({ kind: 'stat', title: '00%', caption: '', seconds: 4, transition: 'fade' }));
+$('btn-add-quote').addEventListener('click', () =>
+  addScene({ kind: 'quote', caption: '', title: '', seconds: 5, transition: 'fade' }));
 $('btn-add-outro').addEventListener('click', () =>
   addScene({ kind: 'outro', title: '', seconds: 4, transition: 'fade' }));
+
+/*
+ * FIT NARRATION.
+ *
+ * The studio already reports overruns, but a report with no remedy is half a
+ * feature — and the remedy is not obvious, because the only lever that keeps
+ * the script intact is lengthening the pictures. This asks the server to do
+ * exactly that, then shows WHAT it changed instead of silently rewriting the
+ * board under the user. If it cannot fit, nothing is applied and the reason is
+ * shown with the numbers in it.
+ */
+$('btn-fit').addEventListener('click', async () => {
+  const btn = $('btn-fit');
+  if (!state.scenes.length) {
+    notice('overrun-slot', 'Add at least one shot first.', 'warn');
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await api('fit', collect());
+    if (!r.ok) {
+      notice('overrun-slot', r.message || 'Could not fit the narration.', 'bad');
+      return;
+    }
+    if (!r.changed?.length) {
+      notice('overrun-slot', r.message || 'Already fits.', 'good');
+      return;
+    }
+    // Apply the adjusted durations to the editor, then rebuild through the
+    // SAME path the STORYBOARD button uses, so totals, preview and filmstrip
+    // all come from one source of truth.
+    r.board.scenes.forEach((sc, i) => {
+      if (state.scenes[i]) state.scenes[i].seconds = sc.seconds;
+    });
+    renderScenes();
+
+    const built = await buildBoard();
+    if (!built) return;
+    const detail = r.changed
+      .map((c) => `shot ${c.index + 1}: ${c.from}s \u2192 ${c.to}s`)
+      .join(' \u00b7 ');
+    notice('overrun-slot', `${r.message} ${detail}`, 'good');
+  } catch (e) {
+    notice('overrun-slot', `Fit failed: ${e.message}`, 'bad');
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 $('btn-example').addEventListener('click', () => {
   state.scenes = DEFAULT_SCENES.map((s) => ({ ...s }));

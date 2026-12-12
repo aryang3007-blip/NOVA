@@ -198,6 +198,89 @@ except Exception as _e:  # noqa: BLE001
     ok("negative index does not silently return the last scene", False, f"raised {_e}")
 
 # ══════════════════════════════════════════════════════════════════════
+section("fit(): adjust the board so the narration actually fits")
+
+
+def _fit(spec, **kw):
+    return V.fit(spec, **kw)
+
+
+# nothing spoken -> nothing to adjust, and it says so rather than churning
+_r = _fit({"title": "silent", "scenes": [{"title": "a", "seconds": 3}]})
+ok("a silent board needs no fitting", _r["ok"] is True and _r["changed"] == [])
+ok("the silent board is told why", "nothing to fit" in _r["message"].lower(), _r["message"])
+
+# one shot cannot hold its line -> lengthened exactly as far as needed
+_spec = {"title": "o", "scenes": [
+    {"title": "a", "seconds": 2, "speech": " ".join(["word"] * 40)},
+    {"title": "b", "seconds": 4, "speech": "short line here"},
+]}
+# Snapshot BEFORE the call. Reading the spec afterwards compares the object
+# against itself and passes even when fit() mutates it in place.
+_spec_before = json.dumps(_spec, sort_keys=True)
+_r = _fit(_spec)
+ok("an overrunning board is fitted", _r["ok"] is True, _r["message"])
+ok("the fitted board has no overruns", _r["board"]["totals"]["overruns"] is False)
+ok("no shot overruns after fitting",
+   not any(sc["overrun"] for sc in _r["board"]["scenes"]))
+_first = _r["changed"][0] if _r["changed"] else {}
+ok("the change is reported, not applied silently", bool(_first), str(_r["changed"]))
+ok("the report names the shot it changed", _first.get("index") == 0, str(_first))
+ok("the report says how far it moved",
+   _first.get("to", 0) > _first.get("from", 0), str(_first))
+ok("the report explains itself", bool(_first.get("reason")), str(_first))
+ok("the shot that already fitted was left alone",
+   all(c["index"] != 1 for c in _r["changed"]), str(_r["changed"]))
+ok("fit() did not mutate the spec it was given",
+   json.dumps(_spec, sort_keys=True) == _spec_before,
+   f'before={_spec_before} after={json.dumps(_spec, sort_keys=True)}')
+
+# The board above starts already fitted, so nothing is written back. This one
+# is guaranteed to be lengthened — the case where a shared reference would show.
+# (storyboard() returns fresh dicts, so even a shallow copy passes here; this
+# asserts the OUTCOME the caller relies on, not the mechanism.)
+_mut_spec = {"title": "m", "scenes": [{"title": "a", "seconds": 2,
+                                       "speech": " ".join(["word"] * 30)}]}
+_mut_before = json.dumps(_mut_spec, sort_keys=True)
+_mut_r = _fit(_mut_spec)
+ok("the mutating case actually changed something", _mut_r["changed"] != [],
+   str(_mut_r["changed"]))
+ok("fit() leaves the caller's spec alone even when it rewrites the board",
+   json.dumps(_mut_spec, sort_keys=True) == _mut_before,
+   f'before={_mut_before} after={json.dumps(_mut_spec, sort_keys=True)}')
+
+# an impossible script is refused, with the arithmetic in the refusal
+_imp = _fit({"title": "i", "scenes": [
+    {"title": "a", "seconds": 5, "speech": " ".join(["word"] * 400)}]})
+ok("an impossible script is refused", _imp["ok"] is False, _imp["message"])
+ok("the refusal shows the numbers",
+   "narration" in _imp["message"] and "pictures" in _imp["message"], _imp["message"])
+ok("the refusal will not cut the user's words",
+   "your decision" in _imp["message"] or "Shorten" in _imp["message"], _imp["message"])
+ok("a refused fit still returns the board so it can be inspected",
+   isinstance(_imp.get("board"), dict))
+
+# already-fitting boards are left untouched
+_okb = {"title": "f", "scenes": [{"title": "a", "seconds": 8,
+                                  "speech": "a short line"}]}
+_r = _fit(_okb)
+ok("an already-fitting board is not touched", _r["changed"] == [], str(_r["changed"]))
+ok("and it says it fits", "fits" in _r["message"].lower(), _r["message"])
+
+# a target shorter than the words need is reported, not forced
+_t = _fit({"title": "t", "scenes": [
+    {"title": "a", "seconds": 20, "speech": " ".join(["w"] * 30)}]}, target_seconds=5)
+ok("an unmeetable target is reported honestly", _t["ok"] is True)
+ok("the target mismatch is stated", "rather than" in _t["message"], _t["message"])
+
+# bad input
+ok("an empty spec is refused", _fit({})["ok"] is False)
+ok("a refused fit reports no changes", _fit({})["changed"] == [])
+ok("a nonsense target is ignored, not crashed on",
+   V.fit({"title": "n", "scenes": [{"title": "a", "seconds": 4, "speech": "hi"}]},
+         target_seconds="banana")["ok"] is True)
+
+# ══════════════════════════════════════════════════════════════════════
 section("scene kinds render differently, and none of them collide")
 import re as _re  # noqa: E402
 

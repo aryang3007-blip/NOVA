@@ -1398,6 +1398,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._json(_vid.summary())
             if sub == "storyboard":
                 return self._json(_vid.storyboard(p))
+            if sub == "fit":
+                # Adjust the board so the narration fits, reporting every shot
+                # it changed. Accepts a raw spec or an existing project id.
+                spec = p
+                if p.get("id"):
+                    proj = _vid.get(p.get("id"))
+                    if not proj:
+                        return self._json({"ok": False,
+                                           "message": "No such video project."}, 404)
+                    spec = proj["board"]
+                return self._json(_vid.fit(spec, target_seconds=p.get("targetSeconds")))
             if sub == "create":
                 return self._json(_vid.create(p))
             if sub == "get":

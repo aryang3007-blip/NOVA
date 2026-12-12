@@ -156,5 +156,23 @@ print(json.dumps(re.findall(r"<text[^>]*>(.*?)</text>", svg)))
   }
 }
 
+// ── DOM wiring: every element the script reaches for must exist ────────
+// A renamed id is a silent no-op button: the listener attaches to null and the
+// page throws on load. Cheap to check, and it caught nothing only because it
+// was not being checked.
+{
+  const html = fs.readFileSync(new URL('../studio.html', import.meta.url), 'utf8');
+  const declared = new Set([...html.matchAll(/id="([\w-]+)"/g)].map((m) => m[1]));
+  const referenced = new Set([...src.matchAll(/\$\('([\w-]+)'\)/g)].map((m) => m[1]));
+  const missing = [...referenced].filter((id) => !declared.has(id));
+  ok('every element id studio.js reaches for exists in studio.html',
+     missing.length === 0, missing.join(', ') || 'none');
+  ok('the script references a non-trivial number of elements',
+     referenced.size > 15, String(referenced.size));
+  ok('the FIT button exists in the markup', declared.has('btn-fit'));
+  ok('the stat and quote buttons exist', declared.has('btn-add-stat') && declared.has('btn-add-quote'));
+  ok('FIT is wired in the script', src.includes("$('btn-fit').addEventListener"));
+}
+
 console.log(`\nPASS ${P}  FAIL ${F}`);
 process.exit(F ? 1 : 0);
